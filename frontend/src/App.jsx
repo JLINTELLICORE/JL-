@@ -1136,7 +1136,14 @@ function repLabel(id) {
 function asArray(value) {
     return Array.isArray(value) ? value : [];
 }
-
+function isUnderManagerReview(customerId) {
+    return asArray(getData("crm_requests")).some(
+        r =>
+            r.type === "Callback Reassignment" &&
+            r.status === "Pending" &&
+            String(r.customerId) === String(customerId)
+    );
+}
 // Reps who may receive the customer: not the current owner, and not on
 // approved leave today. Least-loaded rep comes first.
 function getEligibleReps(currentRepId) {
@@ -2126,13 +2133,20 @@ const todaysCustomers =
     const isAdmin = user.role === "Admin";
     const isSuper = user.role === "Super Admin";
 
-           function handleCallbackAttend(item) {
-        setAttendCallback({
-            followupId: item.id,
-            customerId: item.customerId
-        });
-        setActive("My Customers");
+          function handleCallbackAttend(item) {
+    if (isUnderManagerReview(item.customerId)) {
+        setCallbackNotice(
+            "This customer is waiting for Manager review. You cannot call until the Manager decides."
+        );
+        return;
     }
+
+    setAttendCallback({
+        followupId: item.id,
+        customerId: item.customerId
+    });
+    setActive("My Customers");
+}
 
         function handleCallbackReschedule(item) {
         setRescheduleItem(item);
@@ -2763,6 +2777,7 @@ function sendEmail() {
                         .map(customer => {
                             const todayCall = todaysCallOf(callLogs, customer.id);
                             const previousCalls = previousCallsOf(callLogs, customer.id);
+                            const underReview = isUnderManagerReview(customer.id);
                             return (
                                 <tr
                                     key={customer.id}
@@ -2869,15 +2884,26 @@ function sendEmail() {
                                     {showCallActions && (
                                         <td className="px-3 py-3.5 align-middle">
                                             <div className="flex flex-nowrap items-center gap-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSelectedCustomer(customer)}
-                                                    title="Call customer"
-                                                    aria-label="Call customer"
-                                                    className="brand-gradient text-white w-9 h-9 shrink-0 rounded-lg inline-flex items-center justify-center shadow-sm hover:opacity-90"
-                                                >
-                                                    <Phone size={16} />
-                                                </button>
+                                               <button
+    type="button"
+    onClick={() => setSelectedCustomer(customer)}
+    disabled={underReview}
+    title={underReview ? "Waiting for Manager review" : "Call customer"}
+    aria-label="Call customer"
+    className={`w-9 h-9 shrink-0 rounded-lg inline-flex items-center justify-center ${
+        underReview
+            ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+            : "brand-gradient text-white shadow-sm hover:opacity-90"
+    }`}
+>
+    <Phone size={16} />
+</button>
+
+{underReview && (
+    <span className="text-[11px] font-semibold text-amber-600">
+        In review
+    </span>
+)}
 
                                                 {customer.lastCallOutcome === "No Answer" && (
                                                     <>
