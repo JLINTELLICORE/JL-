@@ -1,0 +1,101 @@
+﻿customer_id,customer_name,age,phone,email,city,purchase_history,total_purchases,total_spend_inr,propensity_score,propensity_level,latest_call_outcome,last_call_date,assigned_sales_rep
+CUST0001,Ananya Sharma,38,+91-00000-00001,customer001@example.com,Trichy,Smartphone,9,35000,36,LOW,Interested,2026-12-08,Sales Representative 1
+CUST0002,Aarav Reddy,34,+91-00000-00002,customer002@example.com,Trichy,Home Appliance,11,35000,34,LOW,No Answer,2026-12-11,Sales Representative 1
+CUST0003,Nikhil Kapoor,38,+91-00000-00003,customer003@example.com,Mumbai,Furniture,4,7500,5,LOW,Not Interested,2026-12-06,Sales Representative 1
+CUST0004,Aditya Kumar,26,+91-00000-00004,customer004@example.com,Salem,Fitness Watch,12,2500,53,MEDIUM,Sale,2026-11-30,Unallocated
+CUST0005,Nikhil Thomas,28,+91-00000-00005,customer005@example.com,Salem,Furniture,9,10000,53,MEDIUM,Sale,2026-12-02,Unallocated
+CUST0006,Vikram Iyer,63,+91-00000-00006,customer006@example.com,Bengaluru,Smartphone,6,15000,34,LOW,Not Interested,2026-12-09,Sales Representative 2
+CUST0007,Sneha Nair,44,+91-00000-00007,customer007@example.com,Coimbatore,Laptop,8,10000,50,MEDIUM,Interested,2026-12-03,Sales Representative 1
+CUST0008,Nikhil Singh,38,+91-00000-00008,customer008@example.com,Pune,Gold Necklace,3,2500,86,HIGH,No Answer,2026-12-04,Sales Representative 2
+CUST0009,Rahul Gupta,25,+91-00000-00009,customer009@example.com,Salem,Furniture,3,50000,32,LOW,Not Called,,Sales Representative 2
+CUST0010,Nikhil Patel,37,+91-00000-00010,customer010@example.com,Trichy,Fitness Watch,11,35000,22,LOW,Interested,2026-11-24,Unallocated
+CUST0011,Rahul Verma,35,+91-00000-00011,customer011@example.com,Chennai,Smartphone,2,7500,22,LOW,No Answer,2026-12-09,Unallocated
+CUST0012,Kavya Shetty,25,+91-00000-00012,customer012@example.com,Trichy,Fitness Watch,8,2500,54,MEDIUM,Callback Requested,2026-11-27,Unallocated
+CUST0013,Ananya Thomas,38,+91-00000-00013,customer013@example.com,Mumbai,Laptop,7,2500,87,HIGH,Callback Requested,2026-12-02,Unallocated
+CUST0014,Rohan Mishra,32,+91-00000-00014,customer014@example.com,Hyderabad,Home Appliance,2,20000,69,MEDIUM,Not Called,,Sales Representative 1
+CUST0015,Nandini Mishra,21,+91-00000-00015,customer015@example.com,Coimbatore,Furniture,12,15000,81,HIGH,Interested,2026-12-11,Sales Representative 1
+CUST0016,Priya Menon,57,+91-00000-00016,customer016@example.com,Coimbatore,Laptop,2,50000,15,LOW,Sale,2026-11-26,Unallocated
+CUST0017,Meera Gupta,54,+91-00000-00017,customer017@example.com,Trichy,Home Appliance,11,15000,82,HIGH,Callback Requested,2026-12-05,Sales Representative 2
+CUST0018,Sneha Joshi,54,+91-00000-00018,customer018@example.com,Coimbatore,Furniture,0,10000,62,MEDIUM,Interested,2026-12-04,Unallocated
+CUST0019,Divya Sharma,25,+91-00000-00019,customer019@example.com,Coimbatore,Gold Necklace,5,5000,95,HIGH,No Answer,2026-12-04,Unallocated
+CUST0020,Divya Gupta,63,+91-00000-00020,customer020@example.com,Salem,Wireless Earbuds,3,50000,67,MEDIUM,Interested,2026-12-07,Sales Representative 2
+CUST0021,Karthik Kumar,27,+91-00000-00021,customer021@example.com,Mumbai,Wireless Earbuds,11,2500,89,HIGH,Callback Requested,2026-11-28,Unallocated
+CUST0022,Ananya Iyer,46,+91-00000-00022,customer022@example.com,Bengaluru,Home Appliance,3,50000,98,HIGH,Interested,2026-12-08,Sales Representative 1
+CUST0023,Kavya Nair,38,+91-00000-00023,customer023@example.com,Kochi,Smartphone,0,2500,64,MEDIUM,Interested,2026-12-09,Sales Representative 1
+CUST0024,Divya Nair,47,+91-00000-00024,customer024@example.com,Chennai,Laptop,6,2500,67,MEDIUM,Callback Requested,2026-11-29,Sales Representative 2
+CUST0025,Rohan Joshi,39,+91-00000-00025,customer025@example.com,Kochi,Laptop,3,15000,59,MEDIUM,Not Interested,2026-11-24,Sales Representative 1
+CUST0026,Priya Kapoor,55,+91-00000-00026,customer026@example.com,Chennai,Wireless Earbuds,8,7500,12,LOW,Not Interested,2026-12-10,Sales Representative 1
+CUST0027,Sanjay Reddy,32,+91-00000-00027,customer027@example.com,Mumbai,Smartphone,9,10000,13,LOW,No Answer,2026-12-04,Unallocated
+CUST0028,Keerthana Iyer,60,+91-00000-00028,customer028@example.com,Salem,Furniture,4,10000,15,LOW,Callback Requested,2026-11-23,Unallocated
+CUST0029,Aditya Menon,37,+91-00000-00029,customer029@example.com,Hyderabad,Wireless Earbuds,5,5000,55,MEDIUM,Interested,2026-11-21,Sales Representative 1
+CUST0030,Nikhil Shetty,57,+91-00000-00030,customer030@example.com,Trichy,Fitness Watch,2,20000,17,LOW,Sale,2026-12-05,Sales Representative 1
+CUST0031,Divya Verma,39,+91-00000-00031,customer031@example.com,Hyderabad,Gold Necklace,10,15000,25,LOW,Callback Requested,2026-11-24,Unallocated
+CUST0032,Ananya Patel,37,+91-00000-00032,customer032@example.com,Trichy,Laptop,4,15000,19,LOW,Not Called,,Unallocated
+CUST0033,Karthik Pillai,34,+91-00000-00033,customer033@example.com,Trichy,Wireless Earbuds,4,2500,92,HIGH,No Answer,2026-12-03,Sales Representative 1
+CUST0034,Kavya Gupta,23,+91-00000-00034,customer034@example.com,Hyderabad,Laptop,11,50000,5,LOW,Interested,2026-12-07,Unallocated
+CUST0035,Kavya Thomas,21,+91-00000-00035,customer035@example.com,Trichy,Gold Necklace,5,7500,19,LOW,Sale,2026-12-07,Sales Representative 2
+CUST0036,Arjun Iyer,40,+91-00000-00036,customer036@example.com,Chennai,Furniture,3,10000,51,MEDIUM,Not Called,,Unallocated
+CUST0037,Ananya Verma,56,+91-00000-00037,customer037@example.com,Madurai,Home Appliance,2,7500,57,MEDIUM,Not Called,,Sales Representative 2
+CUST0038,Aarav Nair,42,+91-00000-00038,customer038@example.com,Bengaluru,Fitness Watch,2,5000,57,MEDIUM,Not Called,,Sales Representative 2
+CUST0039,Priya Bose,35,+91-00000-00039,customer039@example.com,Kochi,Furniture,4,10000,30,LOW,Not Called,,Sales Representative 1
+CUST0040,Aarav Rao,46,+91-00000-00040,customer040@example.com,Hyderabad,Furniture,10,35000,47,MEDIUM,Interested,2026-12-09,Unallocated
+CUST0041,Nandini Pillai,22,+91-00000-00041,customer041@example.com,Hyderabad,Laptop,9,15000,19,LOW,Not Called,,Sales Representative 1
+CUST0042,Ananya Shetty,48,+91-00000-00042,customer042@example.com,Mumbai,Smartphone,6,10000,49,MEDIUM,Not Interested,2026-12-01,Sales Representative 2
+CUST0043,Priya Krishnan,21,+91-00000-00043,customer043@example.com,Trichy,Home Appliance,5,35000,71,MEDIUM,Not Called,,Sales Representative 1
+CUST0044,Aditya Shetty,41,+91-00000-00044,customer044@example.com,Hyderabad,Fitness Watch,10,35000,89,HIGH,Not Called,,Sales Representative 2
+CUST0045,Rahul Das,56,+91-00000-00045,customer045@example.com,Madurai,Fitness Watch,6,2500,21,LOW,Interested,2026-11-29,Sales Representative 2
+CUST0046,Ishita Rao,48,+91-00000-00046,customer046@example.com,Kochi,Wireless Earbuds,7,10000,79,HIGH,No Answer,2026-12-01,Unallocated
+CUST0047,Pooja Nair,63,+91-00000-00047,customer047@example.com,Salem,Furniture,1,10000,15,LOW,Interested,2026-11-21,Unallocated
+CUST0048,Ishita Menon,33,+91-00000-00048,customer048@example.com,Kochi,Smartphone,7,35000,23,LOW,Sale,2026-12-04,Unallocated
+CUST0049,Varun Rao,65,+91-00000-00049,customer049@example.com,Madurai,Gold Necklace,12,5000,54,MEDIUM,No Answer,2026-12-04,Sales Representative 2
+CUST0050,Divya Nair,65,+91-00000-00050,customer050@example.com,Bengaluru,Smartphone,7,7500,71,MEDIUM,Callback Requested,2026-11-24,Sales Representative 2
+CUST0051,Sanjay Thomas,59,+91-00000-00051,customer051@example.com,Kochi,Skincare Set,8,50000,45,MEDIUM,Not Called,,Sales Representative 1
+CUST0052,Pooja Joshi,37,+91-00000-00052,customer052@example.com,Hyderabad,Wireless Earbuds,10,10000,36,LOW,Not Called,,Sales Representative 2
+CUST0053,Nikhil Reddy,39,+91-00000-00053,customer053@example.com,Trichy,Smartphone,2,7500,35,LOW,Interested,2026-12-01,Sales Representative 1
+CUST0054,Rahul Patel,34,+91-00000-00054,customer054@example.com,Trichy,Wireless Earbuds,6,2500,13,LOW,Callback Requested,2026-12-01,Sales Representative 1
+CUST0055,Kavya Singh,58,+91-00000-00055,customer055@example.com,Mumbai,Wireless Earbuds,0,20000,94,HIGH,Sale,2026-11-23,Sales Representative 2
+CUST0056,Rahul Krishnan,55,+91-00000-00056,customer056@example.com,Bengaluru,Wireless Earbuds,3,15000,99,HIGH,No Answer,2026-11-22,Sales Representative 2
+CUST0057,Pooja Sharma,45,+91-00000-00057,customer057@example.com,Madurai,Wireless Earbuds,2,2500,48,MEDIUM,No Answer,2026-11-29,Sales Representative 2
+CUST0058,Varun Kapoor,63,+91-00000-00058,customer058@example.com,Madurai,Wireless Earbuds,2,2500,8,LOW,Sale,2026-11-28,Sales Representative 2
+CUST0059,Rahul Pillai,34,+91-00000-00059,customer059@example.com,Hyderabad,Skincare Set,4,5000,63,MEDIUM,Interested,2026-11-29,Sales Representative 2
+CUST0060,Aarav Thomas,24,+91-00000-00060,customer060@example.com,Chennai,Gold Necklace,3,10000,49,MEDIUM,Interested,2026-12-09,Sales Representative 1
+CUST0061,Keerthana Patel,36,+91-00000-00061,customer061@example.com,Salem,Home Appliance,7,15000,21,LOW,Callback Requested,2026-12-08,Sales Representative 2
+CUST0062,Meera Shetty,59,+91-00000-00062,customer062@example.com,Hyderabad,Smartphone,9,2500,96,HIGH,Sale,2026-12-06,Sales Representative 2
+CUST0063,Varun Singh,46,+91-00000-00063,customer063@example.com,Bengaluru,Smartphone,11,15000,96,HIGH,Interested,2026-11-23,Unallocated
+CUST0064,Keerthana Kumar,57,+91-00000-00064,customer064@example.com,Pune,Smartphone,8,20000,10,LOW,Callback Requested,2026-11-28,Sales Representative 1
+CUST0065,Kavya Bose,27,+91-00000-00065,customer065@example.com,Kochi,Laptop,6,7500,60,MEDIUM,Not Called,,Unallocated
+CUST0066,Sanjay Gupta,60,+91-00000-00066,customer066@example.com,Mumbai,Fitness Watch,5,10000,73,MEDIUM,Not Interested,2026-11-27,Sales Representative 1
+CUST0067,Rohan Joshi,36,+91-00000-00067,customer067@example.com,Pune,Gold Necklace,7,20000,64,MEDIUM,No Answer,2026-11-29,Sales Representative 1
+CUST0068,Pooja Rao,43,+91-00000-00068,customer068@example.com,Hyderabad,Gold Necklace,8,10000,38,LOW,Callback Requested,2026-11-22,Sales Representative 1
+CUST0069,Divya Krishnan,52,+91-00000-00069,customer069@example.com,Kochi,Wireless Earbuds,12,2500,76,HIGH,Not Interested,2026-11-26,Sales Representative 1
+CUST0070,Ishita Menon,46,+91-00000-00070,customer070@example.com,Pune,Wireless Earbuds,8,20000,93,HIGH,Interested,2026-11-23,Sales Representative 2
+CUST0071,Nandini Pillai,43,+91-00000-00071,customer071@example.com,Hyderabad,Home Appliance,1,10000,94,HIGH,Callback Requested,2026-12-02,Sales Representative 2
+CUST0072,Ananya Thomas,65,+91-00000-00072,customer072@example.com,Hyderabad,Fitness Watch,1,10000,28,LOW,Interested,2026-11-26,Sales Representative 2
+CUST0073,Divya Verma,32,+91-00000-00073,customer073@example.com,Madurai,Fitness Watch,0,2500,43,MEDIUM,Sale,2026-11-24,Unallocated
+CUST0074,Ishita Patel,61,+91-00000-00074,customer074@example.com,Salem,Fitness Watch,7,50000,67,MEDIUM,Sale,2026-12-11,Sales Representative 2
+CUST0075,Aditya Nair,24,+91-00000-00075,customer075@example.com,Kochi,Smartphone,1,35000,37,LOW,Not Called,,Sales Representative 2
+CUST0076,Vikram Kapoor,61,+91-00000-00076,customer076@example.com,Salem,Fitness Watch,1,10000,92,HIGH,Sale,2026-12-07,Sales Representative 1
+CUST0077,Nandini Krishnan,59,+91-00000-00077,customer077@example.com,Bengaluru,Skincare Set,7,50000,81,HIGH,Not Called,,Sales Representative 2
+CUST0078,Varun Krishnan,40,+91-00000-00078,customer078@example.com,Coimbatore,Home Appliance,10,10000,77,HIGH,No Answer,2026-11-22,Sales Representative 2
+CUST0079,Vikram Nair,36,+91-00000-00079,customer079@example.com,Chennai,Skincare Set,7,50000,27,LOW,No Answer,2026-12-06,Sales Representative 2
+CUST0080,Priya Menon,39,+91-00000-00080,customer080@example.com,Coimbatore,Home Appliance,4,10000,95,HIGH,Interested,2026-11-27,Sales Representative 2
+CUST0081,Ananya Thomas,35,+91-00000-00081,customer081@example.com,Madurai,Smartphone,0,7500,87,HIGH,Interested,2026-12-03,Sales Representative 2
+CUST0082,Keerthana Kapoor,39,+91-00000-00082,customer082@example.com,Mumbai,Fitness Watch,8,50000,61,MEDIUM,Interested,2026-12-02,Sales Representative 2
+CUST0083,Vikram Shetty,23,+91-00000-00083,customer083@example.com,Hyderabad,Gold Necklace,1,10000,60,MEDIUM,Not Interested,2026-11-22,Unallocated
+CUST0084,Varun Kapoor,22,+91-00000-00084,customer084@example.com,Salem,Gold Necklace,12,7500,91,HIGH,Not Called,,Sales Representative 2
+CUST0085,Sanjay Joshi,38,+91-00000-00085,customer085@example.com,Mumbai,Wireless Earbuds,1,50000,28,LOW,Not Called,,Sales Representative 2
+CUST0086,Kavya Pillai,41,+91-00000-00086,customer086@example.com,Pune,Skincare Set,11,50000,90,HIGH,Sale,2026-12-06,Sales Representative 2
+CUST0087,Rahul Thomas,23,+91-00000-00087,customer087@example.com,Pune,Smartphone,12,35000,63,MEDIUM,Sale,2026-12-03,Unallocated
+CUST0088,Aarav Thomas,50,+91-00000-00088,customer088@example.com,Pune,Wireless Earbuds,10,50000,57,MEDIUM,Sale,2026-11-25,Sales Representative 1
+CUST0089,Karthik Gupta,56,+91-00000-00089,customer089@example.com,Kochi,Wireless Earbuds,1,2500,21,LOW,Not Called,,Unallocated
+CUST0090,Keerthana Menon,31,+91-00000-00090,customer090@example.com,Mumbai,Smartphone,3,5000,44,MEDIUM,No Answer,2026-11-24,Sales Representative 2
+CUST0091,Ananya Patel,52,+91-00000-00091,customer091@example.com,Mumbai,Wireless Earbuds,7,10000,96,HIGH,Interested,2026-12-03,Sales Representative 2
+CUST0092,Nandini Patel,45,+91-00000-00092,customer092@example.com,Trichy,Laptop,1,15000,29,LOW,Not Called,,Sales Representative 2
+CUST0093,Aditya Mishra,38,+91-00000-00093,customer093@example.com,Salem,Wireless Earbuds,2,50000,5,LOW,Interested,2026-12-02,Unallocated
+CUST0094,Pooja Verma,42,+91-00000-00094,customer094@example.com,Kochi,Furniture,3,10000,75,HIGH,Not Interested,2026-11-29,Unallocated
+CUST0095,Rahul Menon,47,+91-00000-00095,customer095@example.com,Mumbai,Skincare Set,10,7500,10,LOW,Interested,2026-11-26,Sales Representative 2
+CUST0096,Priya Patel,53,+91-00000-00096,customer096@example.com,Kochi,Smartphone,8,50000,80,HIGH,Interested,2026-12-08,Sales Representative 1
+CUST0097,Arjun Krishnan,62,+91-00000-00097,customer097@example.com,Pune,Skincare Set,10,5000,24,LOW,Sale,2026-12-03,Sales Representative 2
+CUST0098,Nandini Singh,41,+91-00000-00098,customer098@example.com,Trichy,Gold Necklace,9,5000,85,HIGH,Not Interested,2026-11-26,Sales Representative 1
+CUST0099,Ishita Menon,26,+91-00000-00099,customer099@example.com,Coimbatore,Wireless Earbuds,2,15000,60,MEDIUM,Not Called,,Sales Representative 1
+CUST0100,Priya Pillai,24,+91-00000-00100,customer100@example.com,Madurai,Home Appliance,8,35000,42,MEDIUM,Callback Requested,2026-11-28,Unallocated

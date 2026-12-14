@@ -1,0 +1,61 @@
+customer_id,name,email,phone,city,age,employment_type,monthly_income,credit_score,existing_products,product_interest,requested_amount,website_visits,website_time_seconds,days_since_last_contact,interest,preferred_time,lead_status,propensity_score_demo,propensity_tier_demo
+ALT0001,Karthik Kumar,karthik01@example.com,9000010001,Chennai,28,Salaried,55000,780,Savings Account,Personal Loan,500000,12,850,2,High,Morning,Interested,94,Very High
+ALT0002,Divya Reddy,divya02@example.com,9000010002,Coimbatore,32,Government Employee,72000,810,Fixed Deposit,Home Loan,2500000,15,1200,1,High,Evening,Qualified,91,Very High
+ALT0003,Rahul Iyer,rahul03@example.com,9000010003,Bengaluru,25,Freelancer,35000,690,None,Credit Card,100000,5,300,15,Medium,Afternoon,New,48,Medium
+ALT0004,Meera Nair,meera04@example.com,9000010004,Hyderabad,40,Business Owner,110000,825,Current Account,Business Loan,1500000,20,1500,3,High,Morning,Interested,97,Very High
+ALT0005,Sanjay Shah,sanjay05@example.com,9000010005,Mumbai,35,Salaried,85000,760,Savings Account,Car Loan,900000,10,700,5,High,Evening,Contacted,82,High
+ALT0006,Ananya Patel,ananya06@example.com,9000010006,Pune,29,Salaried,48000,720,Credit Card,Personal Loan,300000,8,500,12,Medium,Afternoon,Follow-up,67,High
+ALT0007,Vishal Rao,vishal07@example.com,9000010007,Madurai,45,Self-Employed,65000,640,Current Account,Business Loan,800000,3,180,35,Low,Morning,New,29,Low
+ALT0008,Pooja Menon,pooja08@example.com,9000010008,Kochi,27,Salaried,62000,790,Savings Account,Home Loan,1800000,18,1400,1,High,Evening,Qualified,96,Very High
+ALT0009,Naveen Das,naveen09@example.com,9000010009,Salem,31,Freelancer,28000,610,None,Education Loan,400000,2,120,40,Low,Afternoon,New,18,Low
+ALT0010,Keerthana Verma,keerthana10@example.com,9000010010,Trichy,26,Salaried,42000,750,Savings Account,Credit Card,150000,14,950,4,High,Morning,Interested,86,Very High
+ALT0011,Arjun Krishnan,arjun11@example.com,9000010011,Chennai,38,Business Owner,125000,840,Current Account,Business Loan,2000000,22,1700,2,High,Evening,Qualified,98,Very High
+ALT0012,Lakshmi Joseph,lakshmi12@example.com,9000010012,Coimbatore,42,Government Employee,68000,770,Fixed Deposit,Personal Loan,600000,9,600,8,Medium,Morning,Contacted,76,High
+ALT0013,Nisha Iyer,nisha13@example.com,9000010013,Bengaluru,47,Salaried,34000,628,Fixed Deposit,Credit Card,250000,17,529,3,Medium,Morning,Qualified,51,Medium
+ALT0014,Omkar Gupta,omkar14@example.com,9000010014,Coimbatore,37,Salaried,95000,797,Savings Account,Credit Card,450000,8,1381,41,Medium,Evening,New,63,Medium
+ALT0015,Preethi Rao,preethi15@example.com,9000010015,Trichy,47,Salaried,53000,603,None,Home Loan,1000000,14,385,35,High,Morning,Follow-up,83,High
+ALT0016,Qadir Sharma,qadir16@example.com,9000010016,Salem,33,Salaried,99000,676,Fixed Deposit,Personal Loan,1850000,23,218,37,Medium,Morning,Follow-up,49,Medium
+ALT0017,Revathi Iyer,revathi17@example.com,9000010017,Kochi,56,Freelancer,124000,740,Credit Card,Credit Card,1550000,12,703,16,Low,Morning,Contacted,36,Low
+ALT0018,Suresh Gupta,suresh18@example.com,9000010018,Trichy,41,Government Employee,88000,755,Credit Card,Car Loan,2000000,3,331,33,Low,Afternoon,Contacted,20,Low
+ALT0019,Tanvi Rao,tanvi19@example.com,9000010019,Bengaluru,53,Freelancer,30000,619,None,Credit Card,1100000,11,1513,23,Medium,Evening,Qualified,53,Medium
+ALT0020,Uday Sharma,uday20@example.com,9000010020,Kochi,26,Salaried,59000,822,Savings Account,Personal Loan,2400000,23,724,42,High,Evening,Qualified,84,High
+ALT0021,Varsha Iyer,varsha21@example.com,9000010021,Vellore,46,Business Owner,27000,816,Fixed Deposit,Home Loan,2050000,4,1101,4,Medium,Morning,Interested,46,Medium
+ALT0022,Wasim Gupta,wasim22@example.com,9000010022,Vellore,37,Freelancer,75000,834,Savings Account,Home Loan,1500000,13,1215,18,Low,Morning,Qualified,26,Low
+ALT0023,Yamini Rao,yamini23@example.com,9000010023,Mumbai,48,Business Owner,112000,774,Current Account,Home Loan,350000,6,399,15,High,Evening,Contacted,80,High
+ALT0024,Aditya Sharma,aditya24@example.com,9000010024,Kochi,33,Business Owner,61000,582,Current Account,Business Loan,1800000,12,1338,37,Low,Afternoon,Contacted,11,Low
+ALT0025,Bhavna Iyer,bhavna25@example.com,9000010025,Salem,25,Freelancer,124000,780,Credit Card,Business Loan,1350000,4,1076,41,High,Afternoon,New,98,Very High
+ALT0026,Chetan Gupta,chetan26@example.com,9000010026,Coimbatore,35,Freelancer,45000,636,Fixed Deposit,Credit Card,250000,4,90,37,Low,Morning,Follow-up,34,Low
+ALT0027,Deepa Rao,deepa27@example.com,9000010027,Pune,23,Salaried,51000,772,Current Account,Education Loan,900000,12,1323,24,Low,Afternoon,New,22,Low
+ALT0028,Eshwar Sharma,eshwar28@example.com,9000010028,Kochi,51,Freelancer,86000,739,Savings Account,Home Loan,400000,24,791,17,Low,Afternoon,Contacted,24,Low
+ALT0029,Farah Iyer,farah29@example.com,9000010029,Chennai,35,Government Employee,71000,655,None,Personal Loan,1750000,10,1406,6,High,Evening,Interested,76,High
+ALT0030,Gautam Gupta,gautam30@example.com,9000010030,Pune,32,Business Owner,123000,694,None,Credit Card,1700000,11,1393,15,High,Evening,Contacted,76,High
+ALT0031,Harini Rao,harini31@example.com,9000010031,Madurai,36,Self-Employed,91000,832,Fixed Deposit,Education Loan,150000,1,1708,18,Low,Afternoon,Interested,40,Low
+ALT0032,Imran Sharma,imran32@example.com,9000010032,Vellore,44,Freelancer,128000,758,Fixed Deposit,Personal Loan,800000,4,554,31,Low,Morning,Interested,34,Low
+ALT0033,Janani Iyer,janani33@example.com,9000010033,Kochi,22,Freelancer,108000,756,Savings Account,Education Loan,450000,13,1692,13,Low,Afternoon,Contacted,36,Low
+ALT0034,Kavin Gupta,kavin34@example.com,9000010034,Delhi,43,Salaried,127000,782,Credit Card,Business Loan,2450000,3,1574,11,Medium,Morning,Contacted,65,High
+ALT0035,Latha Rao,latha35@example.com,9000010035,Bengaluru,51,Self-Employed,103000,822,Fixed Deposit,Home Loan,1850000,18,358,2,Low,Morning,New,13,Low
+ALT0036,Mohan Sharma,mohan36@example.com,9000010036,Vellore,30,Freelancer,49000,688,Savings Account,Car Loan,750000,10,1116,16,High,Evening,Interested,77,High
+ALT0037,Nisha Iyer,nisha37@example.com,9000010037,Salem,48,Self-Employed,32000,761,Credit Card,Education Loan,1950000,17,951,33,Low,Morning,Follow-up,43,Low
+ALT0038,Omkar Gupta,omkar38@example.com,9000010038,Salem,54,Salaried,81000,673,None,Personal Loan,550000,6,379,31,Low,Evening,New,29,Low
+ALT0039,Preethi Rao,preethi39@example.com,9000010039,Chennai,42,Government Employee,92000,827,Savings Account,Credit Card,250000,8,481,18,High,Morning,New,81,High
+ALT0040,Qadir Sharma,qadir40@example.com,9000010040,Kochi,57,Salaried,122000,612,Credit Card,Car Loan,2050000,17,1331,33,High,Morning,Interested,74,High
+ALT0041,Revathi Iyer,revathi41@example.com,9000010041,Salem,56,Freelancer,89000,706,None,Car Loan,1850000,7,1006,9,Medium,Afternoon,New,67,High
+ALT0042,Suresh Gupta,suresh42@example.com,9000010042,Kochi,42,Salaried,110000,703,Credit Card,Personal Loan,750000,22,710,8,Medium,Morning,Interested,60,Medium
+ALT0043,Tanvi Rao,tanvi43@example.com,9000010043,Mumbai,30,Freelancer,53000,628,Credit Card,Business Loan,600000,22,1794,15,Low,Morning,Qualified,28,Low
+ALT0044,Uday Sharma,uday44@example.com,9000010044,Madurai,43,Freelancer,50000,762,Fixed Deposit,Personal Loan,2400000,12,129,22,High,Evening,Qualified,75,High
+ALT0045,Varsha Iyer,varsha45@example.com,9000010045,Vellore,23,Freelancer,67000,844,None,Car Loan,1700000,3,321,15,Medium,Morning,New,66,High
+ALT0046,Wasim Gupta,wasim46@example.com,9000010046,Mumbai,24,Self-Employed,59000,646,Credit Card,Education Loan,900000,13,395,35,Low,Evening,Follow-up,43,Low
+ALT0047,Yamini Rao,yamini47@example.com,9000010047,Vellore,42,Salaried,60000,609,Current Account,Business Loan,300000,9,124,41,High,Morning,Interested,73,High
+ALT0048,Aditya Sharma,aditya48@example.com,9000010048,Trichy,36,Salaried,58000,642,Credit Card,Personal Loan,1150000,18,945,18,Low,Evening,Contacted,20,Low
+ALT0049,Bhavna Iyer,bhavna49@example.com,9000010049,Salem,37,Salaried,45000,714,Savings Account,Home Loan,700000,10,1377,20,Low,Evening,Contacted,15,Low
+ALT0050,Chetan Gupta,chetan50@example.com,9000010050,Kochi,54,Self-Employed,59000,757,Savings Account,Car Loan,200000,1,127,33,Medium,Evening,Contacted,47,Medium
+ALT0051,Deepa Rao,deepa51@example.com,9000010051,Kochi,37,Freelancer,38000,801,Credit Card,Credit Card,1350000,17,720,45,High,Morning,Contacted,75,High
+ALT0052,Eshwar Sharma,eshwar52@example.com,9000010052,Hyderabad,30,Freelancer,69000,607,Current Account,Personal Loan,300000,21,1607,17,Medium,Afternoon,Contacted,53,Medium
+ALT0053,Farah Iyer,farah53@example.com,9000010053,Coimbatore,46,Government Employee,110000,724,None,Home Loan,2300000,10,182,30,Low,Morning,Contacted,17,Low
+ALT0054,Gautam Gupta,gautam54@example.com,9000010054,Kochi,22,Business Owner,71000,748,None,Car Loan,850000,2,723,14,Low,Afternoon,Contacted,44,Low
+ALT0055,Harini Rao,harini55@example.com,9000010055,Pune,46,Salaried,85000,722,None,Education Loan,700000,8,1123,1,Low,Morning,Interested,10,Low
+ALT0056,Imran Sharma,imran56@example.com,9000010056,Bengaluru,47,Government Employee,30000,781,Savings Account,Car Loan,1050000,21,566,6,Low,Evening,Follow-up,21,Low
+ALT0057,Janani Iyer,janani57@example.com,9000010057,Delhi,46,Business Owner,117000,833,Current Account,Car Loan,2400000,20,1407,10,Low,Morning,Follow-up,29,Low
+ALT0058,Kavin Gupta,kavin58@example.com,9000010058,Madurai,54,Self-Employed,92000,838,None,Personal Loan,2250000,19,1724,44,High,Evening,Contacted,90,Very High
+ALT0059,Latha Rao,latha59@example.com,9000010059,Chennai,24,Self-Employed,106000,764,Savings Account,Business Loan,1500000,18,193,41,Low,Morning,Follow-up,20,Low
+ALT0060,Mohan Sharma,mohan60@example.com,9000010060,Hyderabad,53,Business Owner,25000,813,Savings Account,Education Loan,1700000,18,278,43,High,Evening,New,97,Very High

@@ -1,0 +1,206 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  customers     Customer[]
+  followUps     FollowUp[]
+  callLogs      CallLog[]
+  aiHistories   AIHistory[]
+  leaveRequests LeaveRequest[]
+  notifications Notification[]
+  activityLogs  ActivityLog[]
+}
+
+model Customer {
+  id              String   @id @default(cuid())
+  externalId      String?  @unique
+  name            String
+  email           String?
+  phone           String?
+  interest          String?
+  preferredCallTime String?
+  propensityScore Float?
+  propensityLevel String?
+  status          String   @default("New")
+  assignedToId    String?
+  details         Json?
+  isLocked        Boolean   @default(false)
+  lockedById      String?
+  lockedAt        DateTime?
+  lockReason      String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  assignedTo    User?          @relation(fields: [assignedToId], references: [id])
+  allocations   Allocation[]
+  followUps     FollowUp[]
+  callLogs      CallLog[]
+  aiHistories   AIHistory[]
+  salesRequests SalesRequest[]
+  pipelines     Pipeline[]
+
+  @@index([assignedToId])
+}
+
+model Allocation {
+  id                 String   @id @default(cuid())
+  customerId         String
+  previousAssigneeId String?
+  assignedToId       String?
+  reason             String?
+  details Json?
+  changedById        String?
+  trigger            String?
+  isManual           Boolean  @default(false)
+  createdAt          DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId])
+  @@index([createdAt])
+}
+
+model AllocationSetting {
+  id                 String   @id @default("default")
+  threshold          Int      @default(30)
+  lastAvailableReps  Json?
+  lastRunAt          DateTime?
+  updatedById        String?
+  updatedAt          DateTime @updatedAt
+}
+
+model FollowUp {
+  id              String   @id @default(cuid())
+  customerId      String
+  assignedToId    String?
+  scheduledAt     DateTime
+  status          String   @default("Pending")
+  notes           String?
+  rescheduleCount Int      @default(0)
+  details Json?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  customer   Customer @relation(fields: [customerId], references: [id])
+  assignedTo User?    @relation(fields: [assignedToId], references: [id])
+}
+
+model CallLog {
+  id         String   @id @default(cuid())
+  customerId String
+  salesRepId String
+  outcome    String?
+  notes      String?
+  calledAt   DateTime @default(now())
+  details    Json?
+
+  customer Customer @relation(fields: [customerId], references: [id])
+  salesRep User     @relation(fields: [salesRepId], references: [id])
+}
+
+model AIHistory {
+  id           String   @id @default(cuid())
+  customerId   String?
+  userId       String
+  historyType  String?
+  prompt       String?
+  response     String?
+  conversation Json?
+  result       Json?
+  createdAt    DateTime @default(now())
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+  user     User      @relation(fields: [userId], references: [id])
+}
+
+model LeaveRequest {
+  id             String   @id @default(cuid())
+  userId         String
+  startDate      DateTime
+  endDate        DateTime
+  reason         String?
+  status         String   @default("Pending")
+  managerComment String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  type      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String
+  action     String
+  entityType String?
+  entityId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model SalesRequest {
+  id          String   @id @default(cuid())
+  customerId  String?
+  requesterId String?
+  requestType String?
+  description String?
+  status      String   @default("Pending")
+  details Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+}
+
+model Pipeline {
+  id            String   @id @default(cuid())
+  customerId    String?
+  requestedById String?
+  stage         String?
+  status        String   @default("Pending")
+  details       Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+}
+model UploadBatch {
+  id           String   @id            // the upload key, e.g. UPL-20261214-101530-4F7A
+  fileName     String?
+  uploadedById String?
+  totalRows    Int      @default(0)
+  addedCount   Int      @default(0)
+  updatedCount Int      @default(0)
+  skippedCount Int      @default(0)
+  details      Json?
+  createdAt    DateTime @default(now())
+}
