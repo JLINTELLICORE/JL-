@@ -3186,9 +3186,28 @@ function AllocationPanel({ customers, limits, onRefresh }) {
 const byPropensityDesc = (a, b) =>
     (Number(b.propensity) || 0) - (Number(a.propensity) || 0);
 
-const allocatedCustomers = customers
-    .filter(customer => customer.assignedTo === selectedRep)
-    .sort(byPropensityDesc);
+const todayPlan = buildCallList(
+    customers,
+    selectedRep,
+    limitFor(limits, selectedRep)
+);
+const allocatedCustomers = todayPlan.list;
+
+useEffect(() => {
+    const reload = async () => {
+        try {
+            await flushSync();
+            await refreshFromDatabase();
+            if (onRefresh) onRefresh();
+        } catch (e) {
+            console.error(e);
+        }
+    };
+
+    reload();
+    const timer = setInterval(reload, 30000);
+    return () => clearInterval(timer);
+}, []);
 
 const unallocatedCustomers = customers
     .filter(customer => !customer.assignedTo)
@@ -3401,31 +3420,18 @@ const unallocatedCustomers = customers
                     The customer lists below update when you change the representative.
                 </p>
 
-                <p className="text-sm text-slate-600 mt-3">
-                    Today's load for{" "}
-                    <span className="font-medium">
-                        {salesReps.find(r => r.id === selectedRep)?.name}
-                    </span>
-                    :{" "}
-                    <span className="font-semibold">
-                        {activeLoad(customers, selectedRep)} / {limitFor(limits, selectedRep)}
-                    </span>{" "}
-                    customers (daily limit {limitFor(limits, selectedRep)}
-                    {limits?.reps?.find(r => r.id === selectedRep)?.covering
-                        ? ", teammate on leave"
-                        : ""}
-                    {limits?.reps?.find(r => r.id === selectedRep)?.available === false
-                        ? ", on leave today"
-                        : ""}
-                    )
-                </p>
+               <p className="text-sm text-slate-600 mt-3">
+    Customers to call today: <b>{todayPlan.remaining}</b>
+    {" · "}{todayPlan.called} of {todayPlan.total} called
+    {" · "}daily limit {limitFor(limits, selectedRep)}
+</p>
             </div>
 
             {/* ALREADY ALLOCATED CUSTOMERS */}
             <div className="bg-white rounded-2xl p-6 card-shadow">
                 <div className="flex justify-between items-center mb-4">
                     <h3 className="text-lg font-bold text-slate-900">
-                        Allocated Customers
+                        Today's Customers.
                     </h3>
 
                     <span className="bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm">
