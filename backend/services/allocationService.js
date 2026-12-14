@@ -277,7 +277,18 @@ async function reassignCallback(repo, { customerId, toRepId, requestId, reason, 
         if (!ctx.reps.includes(toRepId)) throw new AllocationError(400, "INVALID_REP", "Unknown sales representative.");
         if (ctx.onLeave.has(toRepId)) throw new AllocationError(409, "REP_ON_LEAVE", "That representative is on approved leave today.");
         if ((c.assignedTo || null) === toRepId) throw new AllocationError(400, "SAME_REP", "Choose a different sales representative.");
-
+        if (!isFinished(c)) {
+    const limit = repCapacity({ reps: ctx.reps, availableReps: ctx.availableReps, threshold: ctx.setting.threshold });
+    const current = activeLoad(ctx.customers, toRepId);
+    if (current + 1 > limit) {
+        const repName = ctx.repUsers.find((r) => r.id === toRepId)?.name || toRepId;
+        throw new AllocationError(
+            409, "DAILY_LIMIT_REACHED",
+            `${repName} already has ${current} customer(s) to call today. The daily limit is ${limit}, so this callback cannot be reassigned. Choose another representative.`,
+            { limit, current, incoming: 1, repId: toRepId }
+        );
+    }
+}
         await tx.moveCustomers(
             [{ customerId: c.id, from: c.assignedTo || null, to: toRepId, reason: why }],
             { override: "callback", actorId, trigger: "manager-callback-reassignment", isManual: true, details: { requestId: String(requestId) } }

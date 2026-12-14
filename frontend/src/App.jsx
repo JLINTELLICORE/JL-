@@ -1548,21 +1548,17 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
         }
     }, []);
 
-    function confirmApprove() {
-        const result = approveCallbackReassignment(
-            request.id,
-            targetRep,
-            manager
-        );
+  async function confirmApprove() {
+    const result = await approveCallbackReassignment(request.id, targetRep, manager);
 
-        if (!result.ok) {
-            setError(result.error);
-            return;
-        }
-
-        setMode(null);
-        onChanged();
+    if (!result.ok) {
+        setError(result.error);
+        return;
     }
+
+    setMode(null);
+    onChanged();
+}
 
     function confirmReject() {
         const result = rejectCallbackReassignment(
