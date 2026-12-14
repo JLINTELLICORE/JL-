@@ -674,7 +674,10 @@ function upgradeInterestedFollowups(salesId) {
         if (
             String(f.salesId) !== String(salesId) ||
             f.isCustomerCallback ||
-            f.reason !== "Follow-up with interested customer" ||
+           ![
+    "Follow-up with interested customer",
+    "Automatic callback after no answer"
+].includes(f.reason) ||
             f.status === "Completed" ||
             f.status === "Closed" ||
             !(Date.now() - new Date(f.dueAt).getTime() < MISSED_GRACE_MS)
@@ -5515,6 +5518,32 @@ function CallModal({
                 ]
             };
         }
+        if (outcome === "No Answer" && dueAt) {
+    callbackExtra = {
+        isCustomerCallback: true,
+        callbackStatus: CALLBACK_STATUS.PENDING,
+        originalDueAt:
+            attendedItem?.originalDueAt || dueAt.toISOString(),
+        customerMessage: "",
+        callNotes: "",
+        customerRescheduleCount: Number(
+            attendedItem?.customerRescheduleCount || 0
+        ),
+        callbackHistory: [
+            ...(Array.isArray(attendedItem?.callbackHistory)
+                ? attendedItem.callbackHistory
+                : []),
+            {
+                type: attendedItem ? "Internal Change" : "Original",
+                previousDueAt: attendedItem?.dueAt,
+                dueAt: dueAt.toISOString(),
+                reason: followupReason,
+                recordedAt: now.toISOString(),
+                recordedBy: user.id
+            }
+        ]
+    };
+}
 
         if (attendedItem && outcome === "Callback Requested") {
             // The customer asked for another time: continue the SAME history.
