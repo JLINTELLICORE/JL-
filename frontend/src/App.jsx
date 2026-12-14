@@ -1156,14 +1156,13 @@ function getEligibleReps(currentRepId) {
         .sort((a, b) => a.load - b.load || a.id.localeCompare(b.id));
 }
 
-function approveCallbackReassignment(requestId, newRepId, manager) {
+async function approveCallbackReassignment(requestId, newRepId, manager) {
     const requests = asArray(getData("crm_requests"));
     const request = requests.find(
         r => r.id === requestId && r.type === "Callback Reassignment"
     );
 
     if (!request) return { ok: false, error: "Request not found." };
-
     if (request.status !== "Pending") {
         return { ok: false, error: "This request has already been decided." };
     }
@@ -1172,24 +1171,13 @@ function approveCallbackReassignment(requestId, newRepId, manager) {
     const customer = customers.find(
         c => String(c.id) === String(request.customerId)
     );
-
-    if (!customer) {
-        return { ok: false, error: "Customer record was not found." };
-    }
+    if (!customer) return { ok: false, error: "Customer record was not found." };
 
     const fromRep = customer.assignedTo;
 
-    if (
-        !newRepId ||
-        newRepId === fromRep ||
-        newRepId === request.currentSalesId
-    ) {
-        return {
-            ok: false,
-            error: "Choose a different sales representative."
-        };
+    if (!newRepId || newRepId === fromRep || newRepId === request.currentSalesId) {
+        return { ok: false, error: "Choose a different sales representative." };
     }
-
     if (!getEligibleReps(fromRep).some(rep => rep.id === newRepId)) {
         return {
             ok: false,
@@ -1199,39 +1187,31 @@ function approveCallbackReassignment(requestId, newRepId, manager) {
 
     const nowIso = new Date().toISOString();
 
-    // 1) Change the customer's owner. Nothing is deleted.
-    saveData(
-        "crm_customers",
-        customers.map(c =>
-            String(c.id) === String(request.customerId)
-                ? {
-                    ...c,
-                    assignedTo: newRepId,
-                    allocatedAt: nowIso,
-                    transferredFrom: null,
-                    leaveHold: false,
-                    reassignedFrom: fromRep || null,
-                    reassignedAt: nowIso,
-                    reassignedBy: manager.id,
-                    reassignmentRequestId: request.id
-                }
-                : c
-        )
-    );
+    // 1) Move the customer in the DATABASE (the only place ownership can change).
+    try {
+        await flushSync();
+        await API.post("/allocation-manager/callback-reassign", {
+            customerId: String(request.customerId),
+            toRepId: newRepId,
+            requestId: String(request.id),
+            reason: "Manager-approved callback reassignment"
+        });
+    } catch (e) {
+        return {
+            ok: false,
+            error: e?.response?.data?.message || "Could not reassign the customer."
+        };
+    }
 
     // 2) Move this customer's open follow-ups / callbacks to the new rep.
-    //    Completed ones stay as they were. Reminders restart for the new rep.
     saveData(
         "crm_followups",
         asArray(getData("crm_followups")).map(f => {
             if (String(f.customerId) !== String(request.customerId)) return f;
-
             const stillOpen = isCustomerCallback(f)
                 ? isCallbackOpen(f)
                 : f.status !== "Completed";
-
             if (!stillOpen) return f;
-
             return {
                 ...f,
                 salesId: newRepId,
@@ -1239,35 +1219,13 @@ function approveCallbackReassignment(requestId, newRepId, manager) {
                 dueAckFor: null,
                 ownerHistory: [
                     ...asArray(f.ownerHistory),
-                    {
-                        from: f.salesId,
-                        to: newRepId,
-                        at: nowIso,
-                        by: manager.id,
-                        requestId: request.id
-                    }
+                    { from: f.salesId, to: newRepId, at: nowIso, by: manager.id, requestId: request.id }
                 ]
             };
         })
     );
 
-    // 3) Record it in the existing allocation log.
-    saveData(
-        "crm_allocation_log",
-        [
-            {
-                customerId: request.customerId,
-                from: fromRep || null,
-                to: newRepId,
-                reason: "Manager-approved callback reassignment",
-                at: nowIso,
-                trigger: "manager-callback-reassignment"
-            },
-            ...asArray(getData("crm_allocation_log"))
-        ].slice(0, 500)
-    );
-
-    // 4) Mark the request approved. Call logs are NOT touched.
+    // 3) Mark the request approved. (The allocation log is written by the server.)
     saveData(
         "crm_requests",
         requests.map(r =>
@@ -1286,7 +1244,8 @@ function approveCallbackReassignment(requestId, newRepId, manager) {
         )
     );
 
-    window.dispatchEvent(new Event("crm-customers-updated"));
+    // 4) Reload customers + log from the database so every screen shows the new owner.
+    try { await flushSync(); await refreshFromDatabase(); } catch (e) { console.error(e); }
 
     return { ok: true };
 }
