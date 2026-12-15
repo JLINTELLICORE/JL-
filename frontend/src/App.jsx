@@ -2646,22 +2646,43 @@ function previousCallsOf(logs, customerId) {
 // ======================================
 // CUSTOMER TABLE
 // ======================================
-// Same email template for every customer. Only the name changes.
-// Leave the product as [Product Name] for now.
-const EMAIL_PRODUCT_NAME = "[Product Name]";
+// Same email template for every customer. Name and product change per customer.
+// >>> Put your real support mail id here <<<
+const SUPPORT_EMAIL = "support@salesai.com";
+
+const PRODUCT_INFO = {
+    "personal loan": "quick approval, flexible repayment tenure and no collateral required",
+    "home loan": "attractive interest rates, long repayment tenure and easy documentation",
+    "car loan": "low interest rates, quick processing and flexible EMI options",
+    "business loan": "fast funding to grow your business with flexible repayment options",
+    "education loan": "support for your higher education with a comfortable repayment holiday",
+    "credit card": "reward points, cashback offers and an interest-free credit period",
+    "savings account": "easy banking with attractive interest and zero-hassle transactions",
+    "fixed deposit": "assured returns with flexible tenure options"
+};
 
 function buildEmailTemplate(customer) {
+    const product = String(customer.product_interest || "").trim();
+    const info = PRODUCT_INFO[product.toLowerCase()];
+
+    const productLine = product
+        ? `We would like to tell you about our ${product}` +
+          (info ? `, which offers ${info}.` : ".")
+        : "We would like to tell you about the products and offers we have for you.";
+
     return {
-        subject: `Regarding Your Interest in ${EMAIL_PRODUCT_NAME}`,
+        subject: product ? `${product} - we tried to reach you` : "We tried to reach you",
         greeting: `Dear ${customer.name},`,
         body:
-            `Thank you for your interest in ${EMAIL_PRODUCT_NAME}. ` +
+            `Thank you for being a customer with us.\n\n` +
             `We tried reaching you by phone but were unable to connect.\n\n` +
-            `Please let us know a convenient time and we will be happy to call you, ` +
-            `or simply reply to this email with any questions you may have.`,
+            `${productLine}\n\n` +
+            `Please call us back at a time that is convenient for you, ` +
+            `or email us at ${SUPPORT_EMAIL} and we will be happy to help.`,
         closing: "Warm regards,\nSalesAI CRM Team"
     };
 }
+
 
 function CustomerTable({
     customers,
@@ -4984,6 +5005,10 @@ function RequestsPanel() {
 // ======================================
 
 function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
+        const [tab, setTab] = useState("interested");
+
+    const isCallbackRequested = item =>
+        item.reason === "Customer requested a callback";
     const [items, setItems] = useState(() => {
         upgradeInterestedFollowups(user.id);
         return getData("crm_followups");
@@ -5103,11 +5128,16 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
         setMessage("Follow-up rescheduled successfully.");
     }
 
-    const myItems = items
+        const allMine = items
         .filter(item => item.salesId === user.id)
-        .sort((a, b) =>
-            new Date(a.dueAt) - new Date(b.dueAt)
-        );
+        .sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt));
+
+    const callbackCount = allMine.filter(isCallbackRequested).length;
+    const interestedCount = allMine.length - callbackCount;
+
+    const myItems = allMine.filter(item =>
+        tab === "callback" ? isCallbackRequested(item) : !isCallbackRequested(item)
+    );
 
     const categories = [
         "Overdue",
@@ -5126,6 +5156,26 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                 <p className="text-slate-500 mt-1">
                     Manage callbacks generated from your customer calls.
                 </p>
+            </div>
+                        <div className="flex flex-wrap gap-2">
+                {[
+                    ["interested", "Interested / No Answer", interestedCount],
+                    ["callback", "Callback Requested", callbackCount]
+                ].map(([key, label, count]) => (
+                    <button
+                        key={key}
+                        type="button"
+                        onClick={() => { setTab(key); setMessage(""); setEditingId(null); }}
+                        className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${
+                            tab === key
+                                ? "brand-gradient text-white border-transparent"
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
+                    >
+                        {label}
+                        <span className="ml-2 text-xs opacity-80">({count})</span>
+                    </button>
+                ))}
             </div>
 
             <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -5280,7 +5330,9 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
 
             {myItems.length === 0 && (
                 <div className="bg-white rounded-2xl p-8 text-center text-slate-500 card-shadow">
-                    No follow-ups have been generated yet. Record a customer call to create one.
+                {tab === "callback"
+    ? "No callback-requested follow-ups right now."
+    : "No interested / no-answer follow-ups right now."}
                 </div>
             )}
         </div>
@@ -5354,6 +5406,74 @@ async function runIntentVerification(call) {
 
         saveData("crm_call_logs", updatedLogs);
     }
+}
+const CUSTOMER_DETAIL_FIELDS = [
+    ["product_interest", "Product Interest"],
+    ["existing_products", "Existing Products"],
+    ["requested_amount", "Requested Amount", "money"],
+    ["city", "City"],
+    ["age", "Age"],
+    ["employment_type", "Employment Type"],
+    ["monthly_income", "Monthly Income", "money"],
+    ["credit_score", "Credit Score"],
+    ["website_visits", "Website Visits"],
+    ["website_time_seconds", "Time on Website (sec)"],
+    ["days_since_last_contact", "Days Since Last Contact"],
+    ["interest", "Interest Level"],
+    ["preferred_time", "Preferred Time"],
+    ["lead_status", "Lead Status"],
+    ["propensity_tier_demo", "Propensity Tier"]
+];
+
+function CustomerDetailsCard({ customer }) {
+    const formatValue = (value, kind) => {
+        const n = Number(String(value).replace(/,/g, ""));
+        return kind === "money" && Number.isFinite(n)
+            ? `₹${n.toLocaleString("en-IN")}`
+            : String(value);
+    };
+
+    const rows = CUSTOMER_DETAIL_FIELDS
+        .map(([key, label, kind]) => [label, customer[key], kind])
+        .filter(([, value]) =>
+            value !== undefined && value !== null && String(value).trim() !== ""
+        );
+
+    if (!customer.preferred_time && customer.preferredTime) {
+        rows.push(["Preferred Time", customer.preferredTime]);
+    }
+    if (customer.propensity !== undefined && customer.propensity !== "") {
+        rows.push(["Propensity Score", `${customer.propensity}%`]);
+    }
+
+    return (
+        <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Customer Details
+            </p>
+
+            <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                <div>
+                    <p className="text-[11px] text-slate-400">Name</p>
+                    <p className="font-medium text-slate-800">{customer.name}</p>
+                </div>
+
+                <div>
+                    <p className="text-[11px] text-slate-400">Phone / Email</p>
+                    <p className="font-medium text-slate-400">Hidden for privacy</p>
+                </div>
+
+                {rows.map(([label, value, kind]) => (
+                    <div key={label}>
+                        <p className="text-[11px] text-slate-400">{label}</p>
+                        <p className="font-medium text-slate-800 break-words">
+                            {formatValue(value, kind)}
+                        </p>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
 }
 
 function CallModal({
@@ -5815,7 +5935,7 @@ function CallModal({
                         </h2>
                         <p className="text-sm text-slate-500 mt-1">
                             {customer.name}
-                            {customer.phone ? ` · ${customer.phone}` : ""}
+{customer.product_interest ? ` · ${customer.product_interest}` : ""}
                         </p>
                     </div>
 
@@ -5828,7 +5948,7 @@ function CallModal({
                         ✕
                     </button>
                 </div>
-
+                {step !== "done" && <CustomerDetailsCard customer={customer} />}
                 {attendingItem && step !== "done" && (
                     <div className="mb-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm">
                         <p className="font-semibold text-green-800">
@@ -6104,7 +6224,7 @@ function IntentVerificationPanel({ user }) {
     const [error, setError] = useState("");
     const [filter, setFilter] = useState("All");
     const [viewLog, setViewLog] = useState(null);
-
+        const [showNotes, setShowNotes] = useState(false);
     useEffect(() => {
         setLogs(getData("crm_call_logs"));
         setResults(getData("crm_intent_verifications"));
@@ -6580,7 +6700,7 @@ function IntentVerificationPanel({ user }) {
                                             <td className="p-3">
                                                 <button
                                                     type="button"
-                                                    onClick={() => setViewLog(log)}
+                                                    onClick={() => { setShowNotes(false); setViewLog(log); }}
                                                     className="brand-gradient text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
                                                 >
                                                     <Eye size={14} className="inline mr-1" />
@@ -6649,42 +6769,59 @@ function IntentVerificationPanel({ user }) {
 
                             <div className="p-5 overflow-y-auto space-y-5">
 
-                                <div>
-                                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
-                                        Customer conversation
-                                    </p>
+    {/* 1. AI ANALYSIS FIRST */}
+    {viewResult ? (
+        <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                AI analysis
+            </p>
 
-                                    <FormattedCallNotes notes={viewLog.notes} evidence={viewResult?.evidence} intent={viewResult?.predictedIntent} />
-                                </div>
+            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                <table className="w-full text-sm text-left">
+                    <tbody>
+                        {[
+                            ["AI predicted intent", `${viewResult.predictedIntent} (${viewResult.confidence}% confidence)`],
+                            ["Rep saved intent", viewResult.savedOutcome],
+                            ["Result", viewResult.comparison],
+                            ["Evidence", viewResult.evidence || "No evidence returned."],
+                            ["Reason", viewResult.reason || "—"]
+                        ].map(([label, value]) => (
+                            <tr key={label} className="border-t border-slate-100 first:border-t-0 align-top">
+                                <td className="p-3 w-44 text-slate-500">{label}</td>
+                                <td className="p-3 font-medium text-slate-800">{value}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    ) : (
+        <p className="text-sm text-slate-400">
+            No AI analysis is available for this call yet.
+        </p>
+    )}
 
-                                {viewResult && (
-                                    <div>
-                                        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
-                                            AI analysis
-                                        </p>
+    {/* 2. CUSTOMER NOTES ONLY WHEN THE BUTTON IS CLICKED */}
+    <div>
+        <button
+            type="button"
+            onClick={() => setShowNotes(v => !v)}
+            className="border border-blue-200 bg-blue-50 text-blue-700 px-4 py-2 rounded-lg text-sm font-semibold hover:bg-blue-100"
+        >
+            {showNotes ? "Hide customer notes" : "Show customer notes"}
+        </button>
 
-                                        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                                            <table className="w-full text-sm text-left">
-                                                <tbody>
-                                                    {[
-                                                        ["AI predicted intent", `${viewResult.predictedIntent} (${viewResult.confidence}% confidence)`],
-                                                        ["Rep saved intent", viewResult.savedOutcome],
-                                                        ["Result", viewResult.comparison],
-                                                        ["Evidence", viewResult.evidence || "No evidence returned."],
-                                                        ["Reason", viewResult.reason || "—"]
-                                                    ].map(([label, value]) => (
-                                                        <tr key={label} className="border-t border-slate-100 first:border-t-0 align-top">
-                                                            <td className="p-3 w-44 text-slate-500">{label}</td>
-                                                            <td className="p-3 font-medium text-slate-800">{value}</td>
-                                                        </tr>
-                                                    ))}
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    </div>
-                                )}
+        {showNotes && (
+            <div className="mt-3">
+                <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Customer conversation
+                </p>
+                <FormattedCallNotes notes={viewLog.notes} evidence={viewResult?.evidence} intent={viewResult?.predictedIntent} />
+            </div>
+        )}
+    </div>
 
-                            </div>
+</div>
 
                             <div className="border-t border-slate-100 p-4 text-right">
                                 <button
