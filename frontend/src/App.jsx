@@ -1963,7 +1963,7 @@ function markMissedCallbacks(salesId, protectedId) {
 }
 const menuItems = {
     Sales: [
-        { name: "Overview", icon: LayoutDashboard },
+       
         { name: "My Customers", icon: Users },
         { name: "AI Live Assist", icon: BrainCircuit },
         { name: "AI Call Recap", icon: Sparkles },
@@ -1974,7 +1974,7 @@ const menuItems = {
     ],
 
     Manager: [
-        { name: "Overview", icon: LayoutDashboard },
+        
         { name: "Customer Management", icon: Users },
         { name: "Upload Customer Data", icon: Upload },
         { name: "Customer Allocation", icon: Users },
@@ -2009,7 +2009,7 @@ const menuItems = {
 // ======================================
 
 function DashboardPage({ user, onLogout }) {
-    const [active, setActive] = useState("Overview");
+    const [active, setActive] = useState(() => (menuItems[user.role] || [])[0]?.name || "Overview");
     const [sidebarOpen, setSidebarOpen] = useState(true);
     
     // Callback the rep chose to attend from the reminder popup (null = none).
@@ -5407,75 +5407,129 @@ async function runIntentVerification(call) {
         saveData("crm_call_logs", updatedLogs);
     }
 }
-const CUSTOMER_DETAIL_FIELDS = [
-    ["product_interest", "Product Interest"],
-    ["existing_products", "Existing Products"],
-    ["requested_amount", "Requested Amount", "money"],
-    ["city", "City"],
-    ["age", "Age"],
-    ["employment_type", "Employment Type"],
-    ["monthly_income", "Monthly Income", "money"],
-    ["credit_score", "Credit Score"],
-    ["website_visits", "Website Visits"],
-    ["website_time_seconds", "Time on Website (sec)"],
-    ["days_since_last_contact", "Days Since Last Contact"],
-    ["interest", "Interest Level"],
-    ["preferred_time", "Preferred Time"],
-    ["lead_status", "Lead Status"],
-    ["propensity_tier_demo", "Propensity Tier"]
+const DETAIL_SECTIONS = [
+    {
+        title: "Product",
+        fields: [
+            ["product_interest", "Product Interest"],
+            ["existing_products", "Existing Products"],
+            ["requested_amount", "Requested Amount", "money"]
+        ]
+    },
+    {
+        title: "Profile",
+        fields: [
+            ["city", "City"],
+            ["age", "Age"],
+            ["employment_type", "Employment"],
+            ["monthly_income", "Monthly Income", "money"],
+            ["credit_score", "Credit Score"]
+        ]
+    },
+    {
+        title: "Engagement",
+        fields: [
+            ["website_visits", "Website Visits"],
+            ["website_time_seconds", "Time on Website", "seconds"],
+            ["days_since_last_contact", "Days Since Last Contact"],
+            ["interest", "Interest Level"]
+        ]
+    },
+    {
+        title: "Lead",
+        fields: [
+            ["preferred_time", "Preferred Time"],
+            ["lead_status", "Lead Status"],
+            ["propensity_tier_demo", "Propensity Tier"]
+        ]
+    }
 ];
 
 function CustomerDetailsCard({ customer }) {
-    const formatValue = (value, kind) => {
+    const hasValue = v => v !== undefined && v !== null && String(v).trim() !== "";
+
+    const valueOf = key =>
+        key === "preferred_time"
+            ? customer.preferred_time || customer.preferredTime
+            : customer[key];
+
+    const format = (value, kind) => {
         const n = Number(String(value).replace(/,/g, ""));
-        return kind === "money" && Number.isFinite(n)
-            ? `₹${n.toLocaleString("en-IN")}`
-            : String(value);
+        if (kind === "money" && Number.isFinite(n)) return `₹${n.toLocaleString("en-IN")}`;
+        if (kind === "seconds" && Number.isFinite(n)) {
+            return n >= 60 ? `${Math.floor(n / 60)} min ${n % 60} sec` : `${n} sec`;
+        }
+        return String(value);
     };
 
-    const rows = CUSTOMER_DETAIL_FIELDS
-        .map(([key, label, kind]) => [label, customer[key], kind])
-        .filter(([, value]) =>
-            value !== undefined && value !== null && String(value).trim() !== ""
-        );
+    const sections = DETAIL_SECTIONS
+        .map(section => ({
+            title: section.title,
+            items: section.fields
+                .map(([key, label, kind]) => [label, valueOf(key), kind])
+                .filter(([, value]) => hasValue(value))
+        }))
+        .filter(section => section.items.length > 0);
 
-    if (!customer.preferred_time && customer.preferredTime) {
-        rows.push(["Preferred Time", customer.preferredTime]);
-    }
-    if (customer.propensity !== undefined && customer.propensity !== "") {
-        rows.push(["Propensity Score", `${customer.propensity}%`]);
-    }
+    const product = customer.product_interest;
+    const score = Number(customer.propensity);
 
     return (
-        <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500">
-                Customer Details
-            </p>
+        <div className="mb-5 rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
 
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-                <div>
-                    <p className="text-[11px] text-slate-400">Name</p>
-                    <p className="font-medium text-slate-800">{customer.name}</p>
+            {/* HEADER */}
+            <div className="brand-gradient flex items-center gap-3 p-4 text-white">
+                <div className="w-11 h-11 shrink-0 rounded-full bg-white/20 flex items-center justify-center text-lg font-bold">
+                    {String(customer.name || "?").trim().charAt(0).toUpperCase()}
                 </div>
 
-                <div>
-                    <p className="text-[11px] text-slate-400">Phone / Email</p>
-                    <p className="font-medium text-slate-400">Hidden for privacy</p>
+                <div className="min-w-0 flex-1">
+                    <p className="font-bold text-base truncate">{customer.name}</p>
+                    <p className="text-xs text-white/80 truncate">
+                        {product || "Customer"}
+                    </p>
                 </div>
 
-                {rows.map(([label, value, kind]) => (
-                    <div key={label}>
-                        <p className="text-[11px] text-slate-400">{label}</p>
-                        <p className="font-medium text-slate-800 break-words">
-                            {formatValue(value, kind)}
+                {Number.isFinite(score) && hasValue(customer.propensity) && (
+                    <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-blue-700">
+                        Propensity {score}%
+                    </span>
+                )}
+            </div>
+
+            {/* PRIVACY NOTE */}
+            <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+                <span>🔒</span>
+                Phone number and email are hidden for privacy
+            </div>
+
+            {/* DETAILS */}
+            <div className="space-y-4 bg-white p-4">
+                {sections.map(section => (
+                    <div key={section.title}>
+                        <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-blue-600">
+                            {section.title}
                         </p>
+
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                            {section.items.map(([label, value, kind]) => (
+                                <div
+                                    key={label}
+                                    className="rounded-xl bg-slate-50 px-3 py-2"
+                                >
+                                    <p className="text-[11px] text-slate-400">{label}</p>
+                                    <p className="text-sm font-semibold text-slate-800 break-words">
+                                        {format(value, kind)}
+                                    </p>
+                                </div>
+                            ))}
+                        </div>
                     </div>
                 ))}
             </div>
         </div>
     );
 }
-
 function CallModal({
     customer,
     user,
@@ -5926,7 +5980,7 @@ function CallModal({
                     />
                 </div>
             )}
-            <div className="bg-white rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
+            <div className="bg-white rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
 
                 <div className="flex items-start justify-between gap-4 mb-5">
                     <div>
@@ -6203,7 +6257,13 @@ function FormattedCallNotes({ notes, evidence, intent }) {
         </div>
     );
 }
-
+// Confidence colour: green = high, amber = medium, red = low
+function confidenceStyle(value) {
+    const n = Number(value);
+    if (n >= 80) return "bg-green-100 text-green-700 border-green-200";
+    if (n >= 60) return "bg-amber-100 text-amber-700 border-amber-200";
+    return "bg-red-100 text-red-700 border-red-200";
+}
 function IntentVerificationPanel({ user }) {
 
     const isManager = [
@@ -6682,7 +6742,7 @@ function IntentVerificationPanel({ user }) {
                                             </td>
 
                                             <td className="p-3 text-slate-600">
-                                                {result ? `${result.confidence}%` : "—"}
+                                               {result ? <span className={`rounded-full border px-2.5 py-1 text-xs font-bold ${confidenceStyle(result.confidence)}`}>{result.confidence}%</span> : "—"}
                                             </td>
 
                                             <td className="p-3">
@@ -6822,6 +6882,7 @@ function IntentVerificationPanel({ user }) {
     </div>
 
 </div>
+
 
                             <div className="border-t border-slate-100 p-4 text-right">
                                 <button
