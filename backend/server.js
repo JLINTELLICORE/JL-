@@ -12,7 +12,7 @@ const app = express();
 app.use(cors({
     origin: process.env.FRONTEND_URL || "http://localhost:5173"
 }));
-
+app.use("/api/customer-upload", express.json({ limit: "25mb" }));
 app.use(express.json({ limit: "2mb" }));
 // DATABASE API ROUTES
 app.use("/api/auth", require("./routes/auth"));
@@ -30,6 +30,7 @@ app.use("/api/notifications", require("./routes/notifications"));
 app.use("/api/activity-logs", require("./routes/activityLogs"));
 app.use("/api/users", require("./routes/users"));
 app.use("/api/upload-batches", require("./routes/uploadBatches"));
+app.use("/api/customer-upload", require("./routes/customerUpload"));
 // Kaggle dataset routes
 
 const PORT = process.env.PORT || 5000;

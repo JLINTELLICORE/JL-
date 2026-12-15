@@ -53,7 +53,7 @@ model Customer {
   aiHistories   AIHistory[]
   salesRequests SalesRequest[]
   pipelines     Pipeline[]
-
+  changes       CustomerChange[]
   @@index([assignedToId])
 }
 
@@ -203,4 +203,23 @@ model UploadBatch {
   skippedCount Int      @default(0)
   details      Json?
   createdAt    DateTime @default(now())
+}
+  // Field-level change history for customers (written by uploads and manual edits).
+model CustomerChange {
+  id            String   @id @default(cuid())
+  customerId    String
+  field         String           // canonical field key, e.g. monthly_income
+  label         String?          // human label shown in the UI, e.g. Salary
+  oldValue      String?
+  newValue      String?
+  source        String           // "upload" | "manual-edit"
+  uploadId      String?
+  changedById   String?
+  changedByName String?
+  createdAt     DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, createdAt])
+  @@index([uploadId])
 }
