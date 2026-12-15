@@ -6264,6 +6264,31 @@ function confidenceStyle(value) {
     if (n >= 60) return "bg-amber-100 text-amber-700 border-amber-200";
     return "bg-red-100 text-red-700 border-red-200";
 }
+const toPercent = v => {
+    const n = Number(String(v).replace("%", ""));
+    if (!Number.isFinite(n)) return null;
+    return Math.round(n <= 1 ? n * 100 : n);
+};
+
+function ConfidenceBadge({ value }) {
+    const n = toPercent(value);
+    if (n === null) return <span style={{ color: "#94a3b8" }}>—</span>;
+
+    const p =
+        n >= 80 ? { bg: "#dcfce7", fg: "#15803d", bd: "#86efac" }    // green
+        : n >= 60 ? { bg: "#fef3c7", fg: "#b45309", bd: "#fcd34d" }  // yellow
+        : { bg: "#fee2e2", fg: "#b91c1c", bd: "#fca5a5" };           // red
+
+    return (
+        <span style={{
+            background: p.bg, color: p.fg, border: `1px solid ${p.bd}`,
+            borderRadius: 999, padding: "2px 10px", fontSize: 12,
+            fontWeight: 700, display: "inline-block"
+        }}>
+            {n}% confidence
+        </span>
+    );
+}
 function IntentVerificationPanel({ user }) {
 
     const isManager = [
@@ -6742,7 +6767,7 @@ function IntentVerificationPanel({ user }) {
                                             </td>
 
                                             <td className="p-3 text-slate-600">
-                                               {result ? <span className={`rounded-full border px-2.5 py-1 text-xs font-bold ${confidenceStyle(result.confidence)}`}>{result.confidence}%</span> : "—"}
+                                               {result ? <ConfidenceBadge value={result.confidence} /> : "—"}
                                             </td>
 
                                             <td className="p-3">
@@ -6840,7 +6865,12 @@ function IntentVerificationPanel({ user }) {
                 <table className="w-full text-sm text-left">
                     <tbody>
                         {[
-                            ["AI predicted intent", `${viewResult.predictedIntent} (${viewResult.confidence}% confidence)`],
+                            ["AI predicted intent", (
+    <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        {viewResult.predictedIntent}
+        <ConfidenceBadge value={viewResult.confidence} />
+    </span>
+)],
                             ["Rep saved intent", viewResult.savedOutcome],
                             ["Result", viewResult.comparison],
                             ["Evidence", viewResult.evidence || "No evidence returned."],
