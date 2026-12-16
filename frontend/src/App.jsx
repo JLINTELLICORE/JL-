@@ -291,14 +291,10 @@ function LoginPage({ onLogin }) {
                
 
                 <h2 className="rf-title">
-                    Smarter Sales.
-                    <br />
-                    <span className="rf-accent">Stronger</span>
-                    <br />
-                    Customer
-                    <br />
-                    Relationships.
-                </h2>
+    Smarter Sales. <span className="rf-accent">Stronger</span>
+    <br />
+    Customer Relationships.
+</h2>
 
              
 
