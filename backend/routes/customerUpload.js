@@ -20,6 +20,7 @@ router.use(authenticate);
 router.use(authorize("Manager", "Admin", "Super Admin"));
 
 const MAX_ROWS = 20000;
+const MAX_STORED_ROWS = 5000;   // per-row results kept with each upload batch
 // One number shared by every upload: Postgres lets only one commit hold it at a time.
 const UPLOAD_LOCK_KEY = 726301;
 const DECISIONS = new Set(["update", "keep", "skip"]);
@@ -232,6 +233,25 @@ router.post("/commit", async (req, res) => {
 
                 out.outcomes.sort((a, b) => a.rowNo - b.rowNo);
 
+                // Keep every row's result so the History "View" button can show the whole upload later.
+                const byRow = new Map(classified.map((r) => [r.rowNo, r]));
+                const batchRows = out.outcomes.slice(0, MAX_STORED_ROWS).map((o) => {
+                    const r = byRow.get(o.rowNo) || {};
+                    return {
+                        rowNo: o.rowNo,
+                        customerId: o.customerId || r.display?.customerId || "",
+                        outcome: o.outcome,
+                        reason: o.reason || "",
+                        d: r.display || {},
+                        diffs: (r.diffs || []).map((x) => ({
+                            field: x.field,
+                            label: x.label || FIELDS[x.field]?.label || x.field,
+                            oldValue: x.oldValue,
+                            newValue: x.newValue
+                        }))
+                    };
+                });
+
                 await tx.uploadBatch.create({
                     data: {
                         id: uploadId,
@@ -252,6 +272,8 @@ router.post("/commit", async (req, res) => {
                             skippedCount: out.skippedRecords + out.failedRecords,
                             unchangedCount: out.unchangedRecords,
                             failedCount: out.failedRecords,
+                            rows: batchRows,
+                            rowsTruncated: out.outcomes.length > batchRows.length,
                             existingIdentified: out.existingIdentified,
                             createdAt: now.toISOString()
                         }
@@ -267,6 +289,72 @@ router.post("/commit", async (req, res) => {
     } catch (err) {
         console.error("customer-upload commit:", err);
         res.status(500).json({ message: "The upload could not be saved. Nothing was changed." });
+    }
+});
+
+// ---------------------------------------------------------------
+// GET /batches/:id   - everything ONE upload did, row by row (for the History "View" button).
+// Each row: outcome (added | updated | unchanged | kept | skipped | failed), the values from the file
+// and the real previous / new value of every field that differed from the database.
+// ---------------------------------------------------------------
+const VIEW_DISPLAY = (r) => ({
+    customerId: r.id,
+    name: existingValue(r, "name"),
+    phone: existingValue(r, "phone"),
+    email: existingValue(r, "email"),
+    salary: existingValue(r, "monthly_income"),
+    occupation: existingValue(r, "employment_type"),
+    location: existingValue(r, "city"),
+    propensity: r.propensityScore ?? existingValue(r, "propensity_score_demo")
+});
+
+router.get("/batches/:id", async (req, res) => {
+    try {
+        const id = String(req.params.id || "").trim();
+        const batch = id ? await prisma.uploadBatch.findUnique({ where: { id } }) : null;
+        if (!batch) return res.status(404).json({ message: "Upload not found." });
+
+        const meta = {
+            id: batch.id,
+            fileName: batch.fileName,
+            createdAt: batch.createdAt,
+            totalRows: batch.totalRows,
+            addedCount: batch.addedCount,
+            updatedCount: batch.updatedCount,
+            skippedCount: batch.skippedCount,
+            unchangedCount: batch.details?.unchangedCount ?? null,
+            failedCount: batch.details?.failedCount ?? null
+        };
+
+        // Uploads made after this feature keep every row's result.
+        const stored = batch.details?.rows;
+        if (Array.isArray(stored) && stored.length) {
+            return res.json({ batch: meta, rows: stored, complete: !batch.details.rowsTruncated, detailed: true });
+        }
+
+        // Older uploads only remember which customers were added / updated: rebuild those rows.
+        const select = { ...EXISTING_SELECT, propensityScore: true, updatedAt: true };
+        const [added, changes] = await Promise.all([
+            prisma.customer.findMany({ where: { details: { path: ["uploadId"], equals: id } }, select, take: MAX_ROWS }),
+            prisma.customerChange.findMany({ where: { uploadId: id }, orderBy: { createdAt: "desc" } })
+        ]);
+        const addedIds = new Set(added.map((c) => c.id));
+        const diffsOf = {};
+        changes.forEach((c) => (diffsOf[c.customerId] ||= []).push({
+            field: c.field, label: c.label || c.field, oldValue: c.oldValue, newValue: c.newValue
+        }));
+        const updatedIds = Object.keys(diffsOf).filter((cid) => !addedIds.has(cid));
+        const updated = updatedIds.length
+            ? await prisma.customer.findMany({ where: { id: { in: updatedIds } }, select })
+            : [];
+        const rows = [
+            ...added.map((r) => ({ customerId: r.id, outcome: "added", reason: "", d: VIEW_DISPLAY(r), diffs: [] })),
+            ...updated.map((r) => ({ customerId: r.id, outcome: "updated", reason: "", d: VIEW_DISPLAY(r), diffs: diffsOf[r.id] || [] }))
+        ].map((r, i) => ({ rowNo: i + 1, ...r }));
+        res.json({ batch: meta, rows, complete: true, detailed: false });
+    } catch (err) {
+        console.error("customer-upload batch view:", err);
+        res.status(500).json({ message: "Could not load this upload." });
     }
 });
 

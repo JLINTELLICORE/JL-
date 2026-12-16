@@ -40,7 +40,7 @@ const prismaMock = {
         createMany: async ({ data }) => { data.forEach((d) => db.changes.push({ id: "ch" + db.changes.length, createdAt: new Date().toISOString(), ...d })); return { count: data.length }; },
         findMany: async ({ where }) => db.changes.filter((c) => matches(c, where))
     },
-    uploadBatch: { create: async ({ data }) => { db.batches.push(data); return data; } },
+    uploadBatch: { create: async ({ data }) => { db.batches.push(data); return data; }, findUnique: async ({ where }) => db.batches.find((b) => b.id === where.id) || null },
     user: { findUnique: async () => ({ name: "Meghana", email: "m@x.com" }) },
     $executeRaw: async () => 0,
     $transaction: async (fn) => fn(prismaMock)
@@ -156,4 +156,42 @@ test("full flow: analyze -> commit -> history -> edit -> re-upload", async () =>
 test("rejects empty and oversized payloads", async () => {
     assert.equal((await call("POST", "/analyze", { rows: [] })).status, 400);
     assert.equal((await call("POST", "/commit", {})).status, 400);
+});
+
+test("History View: every row of an upload comes back with its colour-coded outcome", async () => {
+    db.customers.length = 0; db.changes.length = 0; db.batches.length = 0;
+    db.customers.push(
+        { id: "V1", externalId: "V1", name: "Arun", email: "a@x.com", phone: "9100000001", assignedToId: null, status: "New",
+          details: { customer_id: "V1", name: "Arun", email: "a@x.com", phone: "9100000001", monthly_income: 20000 } },
+        { id: "V2", externalId: "V2", name: "Priya", email: "p@x.com", phone: "9100000002", assignedToId: null, status: "New",
+          details: { customer_id: "V2", name: "Priya", email: "p@x.com", phone: "9100000002", monthly_income: 35000 } }
+    );
+    const rows = [
+        { customer_id: "V1", name: "Arun", email: "a@x.com", phone: "9100000001", monthly_income: 70000 },   // updated
+        { customer_id: "V2", name: "Priya", email: "p@x.com", phone: "9100000002", monthly_income: 35000 },  // unchanged
+        { customer_id: "V3", name: "Vikram", email: "v@x.com", phone: "9100000003", monthly_income: 45000 }, // added
+        { customer_id: "V3", name: "Vikram", email: "v@x.com", phone: "9100000003", monthly_income: 99999 }, // repeated in file
+        { customer_id: "V4", name: "", phone: "1" }                                                           // failed
+    ];
+    const c = await call("POST", "/commit", { rows, fileName: "view.csv", decisions: { 2: "update" } });
+    assert.equal(c.status, 200);
+    const v = await call("GET", "/batches/" + c.body.uploadId);
+    assert.equal(v.status, 200);
+    assert.equal(v.body.detailed, true);
+    assert.deepEqual(v.body.rows.map((r) => r.outcome), ["updated", "unchanged", "added", "skipped", "failed"]);
+    const u = v.body.rows[0];
+    assert.equal(u.diffs[0].field, "monthly_income");
+    assert.equal(u.diffs[0].oldValue, 20000);
+    assert.equal(u.diffs[0].newValue, 70000);
+    assert.ok(v.body.rows[3].reason.length > 0, "duplicate rows say why");
+    assert.equal(v.body.batch.fileName, "view.csv");
+
+    // an older batch (no stored rows) still lists what it added / updated
+    db.batches.push({ id: "UPL-OLD", fileName: "old.csv", totalRows: 1, addedCount: 1, updatedCount: 0, skippedCount: 0, details: {} });
+    db.customers.find((x) => x.id === "V3").details.uploadId = "UPL-OLD";
+    const o = await call("GET", "/batches/UPL-OLD");
+    assert.equal(o.body.detailed, false);
+    assert.deepEqual(o.body.rows.map((r) => r.customerId), ["V3"]);
+
+    assert.equal((await call("GET", "/batches/NOPE")).status, 404);
 });

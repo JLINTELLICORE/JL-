@@ -3,10 +3,11 @@ import { createPortal } from "react-dom";
 import {
     UploadCloud, FileSpreadsheet, Check, X, AlertTriangle, XCircle, Users, UserPlus, UserCheck,
     RefreshCw, Equal, SkipForward, Pencil, Search, ChevronUp, ChevronDown, ChevronLeft, ChevronRight,
-    ArrowRight, Download, Info, Loader2, ShieldAlert, Copy, History, Layers
+    ArrowRight, Download, Info, Loader2, ShieldAlert, Copy, History, Layers, Eye
 } from "lucide-react";
 import API from "../../api";
 import { flushSync, refreshFromDatabase } from "../../dataSync";
+import UploadBatchViewer from "./UploadBatchViewer";
 import { parseUploadFile, formatBytes, canonicalOf, EXPECTED_COLS, REQUIRED_COLS } from "./parseUpload";
 
 // ------------------------------------------------------------------ helpers
@@ -316,6 +317,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
     const [editBusy, setEditBusy] = useState(false);
     const [editErr, setEditErr] = useState("");
     const [toast, setToast] = useState("");
+    const [viewBatch, setViewBatch] = useState(null);     // upload id whose data is open in the viewer
     const inputRef = useRef(null);
 
     const loadUploads = useCallback(async () => {
@@ -793,7 +795,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
                     <div className="overflow-auto max-h-72 border border-slate-100 rounded-xl">
                         <table className="w-full text-sm whitespace-nowrap">
                             <thead className="bg-slate-50 text-left text-slate-500 sticky top-0">
-                                <tr>{["Upload ID", "Date & time", "File", "Rows", "Added", "Updated", "Skipped"].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr>
+                                <tr>{["Upload ID", "Date & time", "File", "Rows", "Added", "Updated", "Skipped", "Action"].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr>
                             </thead>
                             <tbody>
                                 {uploads.map((b) => (
@@ -805,6 +807,14 @@ export default function CustomerUploadCenter({ onRefresh }) {
                                         <td className="px-3 py-2">{b.addedCount}</td>
                                         <td className="px-3 py-2">{b.updatedCount}</td>
                                         <td className="px-3 py-2">{b.skippedCount}</td>
+                                        <td className="px-3 py-2">
+                                            <button
+                                                onClick={() => setViewBatch(b.id)}
+                                                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                                            >
+                                                <Eye size={13} /> View
+                                            </button>
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -812,6 +822,8 @@ export default function CustomerUploadCenter({ onRefresh }) {
                     </div>
                 )}
             </div>
+
+            {viewBatch && <UploadBatchViewer batchId={viewBatch} onClose={() => setViewBatch(null)} />}
 
             {editing && (
                 <EditModal
