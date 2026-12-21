@@ -2324,7 +2324,7 @@ const todaysCustomers =
             <CustomerSummaryCards
                 cards={[
                     ["Today's Customers", callPlan.total, Users],
-                    ["Calls Recorded", recorded, Phone],
+                    ["Calls Recorded(Today)", recorded, Phone],
                     ["Pending Today", pending, ClipboardList]
                 ]}
             />
