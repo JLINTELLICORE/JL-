@@ -4576,6 +4576,7 @@ const DETAIL_SECTIONS = [
     }
 ];
 
+
 function CustomerDetailsCard({ customer }) {
     const hasValue = v => v !== undefined && v !== null && String(v).trim() !== "";
 
@@ -4633,7 +4634,11 @@ function CustomerDetailsCard({ customer }) {
                 <span>🔒</span>
                 Phone number and email are hidden for privacy
             </div>
-
+            {customer.reason && (
+    <div className="border-b border-blue-100 bg-blue-50 px-4 py-3 text-sm text-slate-700">
+        <b>Why this customer:</b> {customer.reason}
+    </div>
+)}
             {/* DETAILS */}
             <div className="space-y-4 bg-white p-4">
                 {sections.map(section => (
