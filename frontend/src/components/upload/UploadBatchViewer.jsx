@@ -103,13 +103,50 @@ function StatusBadge({ row }) {
 }
 
 // ------------------------------------------------------------------ viewer
-export default function UploadBatchViewer({ batchId, onClose }) {
+export default function UploadBatchViewer({ batchId, onClose, EditModal, onSaved }) {
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [q, setQ] = useState("");
     const [filter, setFilter] = useState("all");
     const [page, setPage] = useState(0);
+    const [editing, setEditing] = useState(null);   // { row, initial }
+    const [busy, setBusy] = useState(false);
+    const [editErr, setEditErr] = useState("");
+
+    const getCustomer = async (id) =>
+        (await API.get("/customer-upload/customers", { params: { ids: id } })).data.customers[0];
+
+    async function openEdit(row) {
+        setError(""); setEditErr("");
+        try {
+            const c = await getCustomer(row.customerId);
+            if (!c) return setError("This customer is no longer in the database.");
+            setEditing({ row, initial: c.fields });
+        } catch (e) {
+            setError(e?.response?.data?.message || "Could not load this customer.");
+        }
+    }
+
+    async function saveEdit(vals, changed) {
+        const id = editing.row.customerId;
+        setBusy(true); setEditErr("");
+        try {
+            const values = Object.fromEntries(changed.map((f) => [f, vals[f]]));
+            await API.patch(`/customer-upload/customers/${encodeURIComponent(id)}`, { values });
+            const c = await getCustomer(id);
+            setData((old) => ({
+                ...old,
+                rows: old.rows.map((r) => (r.customerId === id ? { ...r, d: { ...r.d, ...c }, diffs: [] } : r))
+            }));
+            setEditing(null);
+            await onSaved?.();
+        } catch (e) {
+            setEditErr(e?.response?.data?.message || "Could not save the changes.");
+        } finally {
+            setBusy(false);
+        }
+    }
 
     useEffect(() => {
         let alive = true;
@@ -122,10 +159,10 @@ export default function UploadBatchViewer({ batchId, onClose }) {
     }, [batchId]);
 
     useEffect(() => {
-        const onKey = (e) => e.key === "Escape" && onClose();
+        const onKey = (e) => e.key === "Escape" && !editing && onClose();
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [onClose]);
+    }, [onClose, editing]);
 
     const rows = useMemo(
         () => (data?.rows || []).map((r) => ({ ...r, when: data.batch?.createdAt })),
@@ -228,7 +265,7 @@ export default function UploadBatchViewer({ batchId, onClose }) {
                             <table className="w-full whitespace-nowrap text-sm">
                                 <thead className="sticky top-0 bg-slate-50 text-left text-slate-500">
                                     <tr>
-                                        {["Row", "Customer ID", "Name", "Phone", "Email", "Salary", "Occupation", "Location", "Propensity", "Status"].map((h) => (
+                                        {["Row", "Customer ID", "Name", "Phone", "Email", "Salary", "Occupation", "Location", "Propensity", "Status", "Action"].map((h) => (
                                             <th key={h} className="px-3 py-2.5 font-semibold">{h}</th>
                                         ))}
                                     </tr>
@@ -249,11 +286,20 @@ export default function UploadBatchViewer({ batchId, onClose }) {
                                                 <td className="px-3 py-2.5"><Cell row={r} field="city" value={d.location} /></td>
                                                 <td className="px-3 py-2.5 tabular-nums"><Cell row={r} field="propensity_score_demo" value={d.propensity === "" ? "" : `${d.propensity}`} /></td>
                                                 <td className="px-3 py-2.5"><StatusBadge row={r} /></td>
+                                                <td className="px-3 py-2.5">
+                                                    {["added", "updated", "unchanged", "kept"].includes(r.outcome) && r.customerId ? (
+                                                        <button onClick={() => openEdit(r)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700">
+                                                            Edit
+                                                        </button>
+                                                    ) : (
+                                                        <span className="text-slate-300">—</span>
+                                                    )}
+                                                </td>
                                             </tr>
                                         );
                                     })}
                                     {slice.length === 0 && (
-                                        <tr><td colSpan={10} className="px-3 py-10 text-center text-slate-400">No rows match.</td></tr>
+                                        <tr><td colSpan={11} className="px-3 py-10 text-center text-slate-400">No rows match.</td></tr>
                                     )}
                                 </tbody>
                             </table>
@@ -271,6 +317,20 @@ export default function UploadBatchViewer({ batchId, onClose }) {
                     </>
                 )}
             </div>
+
+            {editing && createPortal(
+                <div className="relative z-[110]">
+                    <EditModal
+                        initial={editing.initial}
+                        title={editing.row.customerId}
+                        busy={busy}
+                        serverError={editErr}
+                        onSave={saveEdit}
+                        onCancel={() => !busy && setEditing(null)}
+                    />
+                </div>,
+                document.body
+            )}
         </div>,
         document.body
     );
