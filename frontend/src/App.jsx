@@ -7472,12 +7472,7 @@ function PerformancePanel({ customers, user }) {
             <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
 
                 <div className="brand-gradient text-white p-6 rounded-2xl shadow-lg">
-                    <div className="flex justify-between">
-                        <p className="text-blue-100 text-sm">
-                            Assigned Customers
-                        </p>
-                        <span className="bg-white/15 text-white p-2.5 rounded-xl"><Users size={20} /></span>
-                    </div>
+                   
 
                     <h2 className="text-3xl font-bold mt-4">
                         {totalCustomers}
