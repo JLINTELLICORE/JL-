@@ -2313,18 +2313,19 @@ const todaysCustomers =
         );
     }
 
-    const myLogs = todayLogs.filter(log => log.salesId === user.id);
-    const myCallbacks = myLogs.filter(
-        log => log.outcome === "Callback Requested"
-    );
+       // Customers in today's list who already have a call saved today.
+    const recorded = callPlan.list.filter(
+        c => todaysCallOf(todayLogs, c.id)
+    ).length;
+    const pending = callPlan.total - recorded;
 
     return (
         <>
             <CustomerSummaryCards
                 cards={[
                     ["Today's Customers", callPlan.total, Users],
-                    ["Calls Recorded", uniqueCustomers(myLogs), Phone],
-                    ["Callbacks Recorded", uniqueCustomers(myCallbacks), CalendarDays]
+                    ["Calls Recorded", recorded, Phone],
+                    ["Pending Today", pending, ClipboardList]
                 ]}
             />
             <CustomerTable
