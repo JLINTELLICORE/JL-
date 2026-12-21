@@ -67,6 +67,18 @@ function DiffTip({ diff, applied, when, outcome }) {
 }
 
 function Cell({ row, field, value }) {
+    // A value edited by hand after this upload: show the new value, with old/new on hover.
+    const edit = row.edits?.[field];
+    if (edit) {
+        return (
+            <Hover
+                className="cursor-help rounded-md px-1.5 py-0.5 border-b-2 border-dashed font-medium bg-blue-100 border-blue-500 text-blue-900"
+                content={<DiffTip diff={edit} applied when={edit.createdAt} />}
+            >
+                {show(field, edit.newValue)}
+            </Hover>
+        );
+    }
     const diff = (row.diffs || []).find((d) => d.field === field);
     const text = show(field, value);
     if (!diff) return <span className={text === "—" ? "text-slate-300" : ""}>{text}</span>;
@@ -137,7 +149,7 @@ export default function UploadBatchViewer({ batchId, onClose, EditModal, onSaved
             const c = await getCustomer(id);
             setData((old) => ({
                 ...old,
-                rows: old.rows.map((r) => (r.customerId === id ? { ...r, d: { ...r.d, ...c }, diffs: [] } : r))
+                rows: old.rows.map((r) => (r.customerId === id ? { ...r, d: { ...r.d, ...c } } : r))
             }));
             setEditing(null);
             await onSaved?.();
@@ -164,9 +176,41 @@ export default function UploadBatchViewer({ batchId, onClose, EditModal, onSaved
         return () => window.removeEventListener("keydown", onKey);
     }, [onClose, editing]);
 
+    // Manual edits made since this upload, by customer and field (latest one wins).
+    const [edits, setEdits] = useState({});
+
+    useEffect(() => {
+        let alive = true;
+        const ids = [...new Set((data?.rows || []).map((r) => r.customerId).filter(Boolean))];
+        const since = new Date(data?.batch?.createdAt || 0);
+
+        async function load() {
+            const found = {};
+            for (let i = 0; i < ids.length; i += 100) {
+                const res = await API.get("/customer-upload/changes", { params: { ids: ids.slice(i, i + 100).join(",") } });
+                Object.entries(res.data.changes).forEach(([id, list]) => {
+                    list.forEach((c) => {   // newest first
+                        if (c.source !== "manual-edit" || new Date(c.createdAt) < since) return;
+                        found[id] ||= {};
+                        found[id][c.field] ||= c;
+                    });
+                });
+            }
+            if (alive) setEdits(found);
+        }
+
+        load().catch((e) => console.error("Could not load edit history:", e));
+        return () => { alive = false; };
+    }, [data]);
+
     const rows = useMemo(
-        () => (data?.rows || []).map((r) => ({ ...r, when: data.batch?.createdAt })),
-        [data]
+        () => (data?.rows || []).map((r) => ({
+            ...r,
+            when: data.batch?.createdAt,
+            // skipped / failed rows were never saved, so they get no edit highlight
+            edits: ["skipped", "failed"].includes(r.outcome) ? undefined : edits[r.customerId]
+        })),
+        [data, edits]
     );
     const counts = useMemo(() => {
         const c = {};
