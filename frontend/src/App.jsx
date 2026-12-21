@@ -2289,22 +2289,55 @@ const todaysCustomers =
     }
 
    function renderCustomers() {
+    const todayLogs = (getData("crm_call_logs") || []).filter(
+        log => isSameDay(log.date)
+    );
+
+    // Counts each customer only once.
+    const uniqueCustomers = logs =>
+        new Set(logs.map(log => String(log.customerId))).size;
+
     if (isManager) {
-        return <CustomerTable customers={customers} />;
+        const assigned = customers.filter(c => c.assignedTo).length;
+
+        return (
+            <>
+                <CustomerSummaryCards
+                    cards={[
+                        ["Assigned Customers", assigned, Users],
+                        ["Calls Recorded Today", uniqueCustomers(todayLogs), Phone]
+                    ]}
+                />
+                <CustomerTable customers={customers} />
+            </>
+        );
     }
 
+    const myLogs = todayLogs.filter(log => log.salesId === user.id);
+    const myCallbacks = myLogs.filter(
+        log => log.outcome === "Callback Requested"
+    );
+
     return (
-        <CustomerTable
-            customers={todaysCustomers}   // was: myCustomers
-            showCallActions={isSales}
-            onRefresh={refreshCustomers}
-            user={user}
-            attendCallback={attendCallback}
-            onAttendDone={() => setAttendCallback(null)}
-        />
+        <>
+            <CustomerSummaryCards
+                cards={[
+                    ["Today's Customers", callPlan.total, Users],
+                    ["Calls Recorded", uniqueCustomers(myLogs), Phone],
+                    ["Callbacks Recorded", uniqueCustomers(myCallbacks), CalendarDays]
+                ]}
+            />
+            <CustomerTable
+                customers={todaysCustomers}
+                showCallActions={isSales}
+                onRefresh={refreshCustomers}
+                user={user}
+                attendCallback={attendCallback}
+                onAttendDone={() => setAttendCallback(null)}
+            />
+        </>
     );
 }
-
     function renderContent() {
         if (active === "Overview") {
             return renderOverview();
@@ -2679,7 +2712,23 @@ function buildEmailTemplate(customer) {
         closing: "Warm regards,\nSalesAI CRM Team"
     };
 }
-
+function CustomerSummaryCards({ cards }) {
+    return (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {cards.map(([label, value, Icon]) => (
+                <div key={label} className="bg-white rounded-2xl p-5 card-shadow">
+                    <div className="flex justify-between items-center">
+                        <p className="text-slate-500 text-sm">{label}</p>
+                        <span className="bg-blue-50 text-blue-600 p-2.5 rounded-xl">
+                            <Icon size={20} />
+                        </span>
+                    </div>
+                    <h3 className="text-3xl font-bold text-slate-900 mt-3">{value}</h3>
+                </div>
+            ))}
+        </div>
+    );
+}
 
 function CustomerTable({
     customers,
