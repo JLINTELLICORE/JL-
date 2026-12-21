@@ -39,7 +39,7 @@ async function main() {
             credit_score: r.credit_bureau_score ?? "",
             existing_products: held,
             product_interest: r.product_name,
-            interest: r.product_name,
+            interest: r.tier,
             propensity_score_demo: Math.round(r.ensemble_prob * 100),
             propensity_tier_demo: r.tier,
             lead_status: "New",
