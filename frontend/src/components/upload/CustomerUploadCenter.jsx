@@ -823,8 +823,17 @@ export default function CustomerUploadCenter({ onRefresh }) {
                 )}
             </div>
 
-            {viewBatch && <UploadBatchViewer batchId={viewBatch} onClose={() => setViewBatch(null)} />}
-
+                {viewBatch && (
+    <UploadBatchViewer
+        batchId={viewBatch}
+        onClose={() => setViewBatch(null)}
+        EditModal={EditModal}
+        onSaved={async () => {
+            await refreshFromDatabase(["crm_customers"]);
+            if (onRefresh) onRefresh();
+        }}
+    />
+)}
             {editing && (
                 <EditModal
                     initial={editing.initial}
