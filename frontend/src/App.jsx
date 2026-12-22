@@ -1962,8 +1962,7 @@ const menuItems = {
     Sales: [
        
         { name: "My Customers", icon: Users },
-        { name: "AI Live Assist", icon: BrainCircuit },
-        { name: "AI Call Recap", icon: Sparkles },
+       
         { name: "Follow-ups", icon: CalendarDays },
         { name: "Leave Requests", icon: ClipboardList },
         { name: "Performance", icon: BarChart3 },
@@ -2016,6 +2015,7 @@ function DashboardPage({ user, onLogout }) {
     // used to refresh the Follow-ups page after a reschedule.
     const [rescheduleItem, setRescheduleItem] = useState(null);
     const [followupVersion, setFollowupVersion] = useState(0);
+    const [customerTab, setCustomerTab] = useState("today");
     
     // Message shown after a Manager reassignment request is created.
     const [callbackNotice, setCallbackNotice] = useState("");
@@ -2288,7 +2288,7 @@ const todaysCustomers =
         );
     }
 
-   function renderCustomers() {
+      function renderCustomers() {
     const todayLogs = (getData("crm_call_logs") || []).filter(
         log => isSameDay(log.date)
     );
@@ -2313,11 +2313,17 @@ const todaysCustomers =
         );
     }
 
-       // Customers in today's list who already have a call saved today.
+    // Customers in today's list who already have a call saved today.
     const recorded = callPlan.list.filter(
         c => todaysCallOf(todayLogs, c.id)
     ).length;
     const pending = callPlan.total - recorded;
+
+    // DONE = today's customers who were already called today.
+    const doneCustomers = todaysCustomers.filter(
+        c => todaysCallOf(todayLogs, c.id)
+    );
+    const showingDone = customerTab === "done";
 
     return (
         <>
@@ -2328,9 +2334,32 @@ const todaysCustomers =
                     ["Pending Today", pending, ClipboardList]
                 ]}
             />
+
+            <div className="flex flex-wrap gap-2 mt-6">
+                {[
+                    ["today", "Today", todaysCustomers.length],
+                    ["done", "Done", doneCustomers.length]
+                ].map(([key, label, count]) => (
+                    <button
+                        key={key}
+                        type="button"
+                        onClick={() => setCustomerTab(key)}
+                        className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${
+                            customerTab === key
+                                ? "brand-gradient text-white border-transparent"
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
+                    >
+                        {label}
+                        <span className="ml-2 text-xs opacity-80">({count})</span>
+                    </button>
+                ))}
+            </div>
+
             <CustomerTable
-                customers={todaysCustomers}
+                customers={showingDone ? doneCustomers : todaysCustomers}
                 showCallActions={isSales}
+                viewOnly={showingDone}
                 onRefresh={refreshCustomers}
                 user={user}
                 attendCallback={attendCallback}
@@ -2730,22 +2759,103 @@ function CustomerSummaryCards({ cards }) {
         </div>
     );
 }
+// View details popup: the blue card first, then the Why section with Call / SMS / Email
+function CustomerViewModal({
+    customer,
+    underReview,
+    viewOnly,
+    callOutcome,
+    onClose,
+    onCall,
+    onSms,
+    onEmail
+}) {
+    const actions = viewOnly ? null : (
+        <div className="grid grid-cols-3 gap-2 border-b border-slate-100 bg-white px-4 py-3">
+            <button
+                type="button"
+                onClick={onCall}
+                disabled={underReview}
+                title={underReview ? "Waiting for Manager review" : "Call customer"}
+                className={`flex items-center justify-center gap-2 p-3 rounded-lg text-sm font-semibold ${
+                    underReview
+                        ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                        : "brand-gradient text-white"
+                }`}
+            >
+                <Phone size={15} />
+                Call
+            </button>
+
+            <button
+                type="button"
+                onClick={onSms}
+                className="flex items-center justify-center gap-2 p-3 rounded-lg text-sm font-semibold bg-green-100 text-green-700 hover:bg-green-200"
+            >
+                <MessageSquare size={15} />
+                SMS
+            </button>
+
+            <button
+                type="button"
+                onClick={onEmail}
+                className="flex items-center justify-center gap-2 p-3 rounded-lg text-sm font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200"
+            >
+                <Mail size={15} />
+                Email
+            </button>
+        </div>
+    );
+
+    return (
+        <div
+            className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+            onClick={onClose}
+        >
+            <div
+                className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4"
+                onClick={e => e.stopPropagation()}
+            >
+                <CustomerDetailsCard customer={customer} actions={actions} />
+
+                {viewOnly && (
+                    <div className="mb-4 rounded-xl border border-slate-200 p-4 text-sm">
+                        <p className="text-slate-500">Today's call outcome</p>
+                        <span className="inline-block mt-2 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                            {callOutcome || "—"}
+                        </span>
+                    </div>
+                )}
+
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-full text-slate-500 p-2"
+                >
+                    Close
+                </button>
+            </div>
+        </div>
+    );
+}
 
 function CustomerTable({
     customers,
     showCallActions = false,
+    viewOnly = false,
     onRefresh,
     user,
     attendCallback,
     onAttendDone
 }) {
     const [selectedCustomer, setSelectedCustomer] = useState(null);
-    const [notesCustomer, setNotesCustomer] = useState(null);
-    // Customer whose full call history popup is open.
-    const [historyCustomer, setHistoryCustomer] = useState(null);
+    const [viewCustomer, setViewCustomer] = useState(null);
+    const [smsCustomer, setSmsCustomer] = useState(null);
 
-    // Call logs: today's call drives Call Outcome / Call Notes,
-    // earlier calls are shown in the History column.
+    const [emailCustomer, setEmailCustomer] = useState(null);
+    const [emailDraft, setEmailDraft] = useState({ subject: "", message: "" });
+    const [emailEditing, setEmailEditing] = useState(false);
+
     // Re-read whenever the customers list changes (a call was just saved).
     const callLogs = useMemo(
         () => getData("crm_call_logs") || [],
@@ -2775,43 +2885,48 @@ function CustomerTable({
             : outcome === "Not Interested"
             ? "bg-red-100 text-red-700"
             : "bg-amber-100 text-amber-700";
-    const [emailCustomer, setEmailCustomer] = useState(null);
-const [emailDraft, setEmailDraft] = useState({ subject: "", message: "" });
-const [emailEditing, setEmailEditing] = useState(false);
 
-function openEmail(customer) {
-    const mail = buildEmailTemplate(customer);
+    function openEmail(customer) {
+        const mail = buildEmailTemplate(customer);
 
-    setEmailDraft({
-        subject: mail.subject,
-        message: `${mail.greeting}\n\n${mail.body}\n\n${mail.closing}`
-    });
-    setEmailEditing(false);
-    setEmailCustomer(customer);
-}
+        setEmailDraft({
+            subject: mail.subject,
+            message: `${mail.greeting}\n\n${mail.body}\n\n${mail.closing}`
+        });
+        setEmailEditing(false);
+        setEmailCustomer(customer);
+    }
 
-function closeEmail() {
-    setEmailCustomer(null);
-    setEmailEditing(false);
-}
+    function closeEmail() {
+        setEmailCustomer(null);
+        setEmailEditing(false);
+    }
 
-function resetEmail() {
-    const mail = buildEmailTemplate(emailCustomer);
+    function resetEmail() {
+        const mail = buildEmailTemplate(emailCustomer);
 
-    setEmailDraft({
-        subject: mail.subject,
-        message: `${mail.greeting}\n\n${mail.body}\n\n${mail.closing}`
-    });
-}
+        setEmailDraft({
+            subject: mail.subject,
+            message: `${mail.greeting}\n\n${mail.body}\n\n${mail.closing}`
+        });
+    }
 
-function sendEmail() {
-    window.location.href =
-        `mailto:${emailCustomer.email}` +
-        `?subject=${encodeURIComponent(emailDraft.subject)}` +
-        `&body=${encodeURIComponent(emailDraft.message)}`;
+    function sendEmail() {
+        window.location.href =
+            `mailto:${emailCustomer.email}` +
+            `?subject=${encodeURIComponent(emailDraft.subject)}` +
+            `&body=${encodeURIComponent(emailDraft.message)}`;
 
-    closeEmail();
-}
+        closeEmail();
+    }
+
+    // From the View details popup: close it and open the call flow.
+    function callFromView() {
+        const target = viewCustomer;
+        setViewCustomer(null);
+        setSelectedCustomer(target);
+    }
+
     return (
         <div className="bg-white rounded-2xl p-5 mt-7 card-shadow">
 
@@ -2827,17 +2942,15 @@ function sendEmail() {
 
             {/* Scrolls sideways only on very narrow screens; on desktop it always fits */}
             <div className="overflow-x-auto rounded-xl border border-slate-100">
-            <table className="w-full table-fixed text-sm text-left min-w-[980px]">
+            <table className="w-full table-fixed text-sm text-left min-w-[860px]">
                 <thead>
                     <tr className="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider border-b border-slate-200">
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Customer</th>
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Propensity</th>
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Preferred Time</th>
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap text-center">Call Outcome</th>
-                        <th className="px-3 py-3.5 font-semibold whitespace-nowrap text-center">Call Notes</th>
-                        <th className="px-3 py-3.5 font-semibold whitespace-nowrap text-center">History</th>
                         {showCallActions && (
-                            <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Actions</th>
+                            <th className="px-3 py-3.5 font-semibold whitespace-nowrap text-center">Actions</th>
                         )}
                     </tr>
                 </thead>
@@ -2847,8 +2960,7 @@ function sendEmail() {
                         .sort((a, b) => b.propensity - a.propensity)
                         .map(customer => {
                             const todayCall = todaysCallOf(callLogs, customer.id);
-                            const previousCalls = previousCallsOf(callLogs, customer.id);
-                            const underReview = isUnderManagerReview(customer.id);
+
                             return (
                                 <tr
                                     key={customer.id}
@@ -2910,99 +3022,16 @@ function sendEmail() {
                                         )}
                                     </td>
 
-                                    {/* CALL NOTES (today's call only) */}
-                                    <td className="px-3 py-3.5 align-middle text-center">
-                                        {todayCall && todayCall.notes ? (
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    setNotesCustomer({
-                                                        ...customer,
-                                                        lastCallOutcome: todayCall.outcome,
-                                                        lastCallNotes: todayCall.notes
-                                                    })
-                                                }
-                                                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-xs font-semibold whitespace-nowrap hover:bg-blue-100 transition-colors"
-                                            >
-                                                <FileText size={13} />
-                                                View notes
-                                            </button>
-                                        ) : (
-                                            <span className="block text-center text-slate-300">—</span>
-                                        )}
-                                    </td>
-
-                                    {/* HISTORY (calls before today) */}
-                                    <td className="px-3 py-3.5 align-middle text-center">
-                                        {previousCalls.length > 0 ? (
-                                            <button
-                                                type="button"
-                                                onClick={() => setHistoryCustomer(customer)}
-                                                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold whitespace-nowrap hover:bg-slate-50 transition-colors"
-                                            >
-                                                <History size={13} />
-                                                History
-                                                <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold inline-flex items-center justify-center">
-                                                    {previousCalls.length}
-                                                </span>
-                                            </button>
-                                        ) : (
-                                            <span className="block text-center text-slate-300">—</span>
-                                        )}
-                                    </td>
-
-                                    {/* ACTIONS */}
+                                    {/* ACTIONS: View details only */}
                                     {showCallActions && (
-                                        <td className="px-3 py-3.5 align-middle">
-                                            <div className="flex flex-nowrap items-center gap-2">
-                                               <button
-    type="button"
-    onClick={() => setSelectedCustomer(customer)}
-    disabled={underReview}
-    title={underReview ? "Waiting for Manager review" : "Call customer"}
-    aria-label="Call customer"
-    className={`w-9 h-9 shrink-0 rounded-lg inline-flex items-center justify-center ${
-        underReview
-            ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-            : "brand-gradient text-white shadow-sm hover:opacity-90"
-    }`}
->
-    <Phone size={16} />
-</button>
-
-{underReview && (
-    <span className="text-[11px] font-semibold text-amber-600">
-        In review
-    </span>
-)}
-
-                                                {customer.lastCallOutcome === "No Answer" && (
-                                                    <>
-                                                        {customer.email && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openEmail(customer)}
-                                                                title="Send email"
-                                                                aria-label="Send email"
-                                                                className="bg-sky-100 text-sky-700 hover:bg-sky-200 w-9 h-9 shrink-0 rounded-lg inline-flex items-center justify-center"
-                                                            >
-                                                                <Mail size={15} />
-                                                            </button>
-                                                        )}
-
-                                                        {customer.phone && (
-                                                            <a
-                                                                href={`sms:${customer.phone}`}
-                                                                title="Send SMS"
-                                                                aria-label="Send SMS"
-                                                                className="bg-green-100 text-green-700 hover:bg-green-200 w-9 h-9 shrink-0 rounded-lg inline-flex items-center justify-center"
-                                                            >
-                                                                <MessageSquare size={15} />
-                                                            </a>
-                                                        )}
-                                                    </>
-                                                )}
-                                            </div>
+                                        <td className="px-3 py-3.5 align-middle text-center">
+                                            <button
+                                                type="button"
+                                                onClick={() => setViewCustomer(customer)}
+                                                className="h-9 px-4 rounded-lg bg-blue-600 text-white text-xs font-semibold whitespace-nowrap hover:bg-blue-700 transition-colors"
+                                            >
+                                                View details
+                                            </button>
                                         </td>
                                     )}
                                 </tr>
@@ -3011,212 +3040,155 @@ function sendEmail() {
                 </tbody>
             </table>
             </div>
-{selectedCustomer && (
-    <CallModal
-        key={selectedCustomer.id}
-        customer={selectedCustomer}
-        user={user}
-        attendCallback={attendCallback}
-        onAttendDone={onAttendDone}
-        onRefresh={onRefresh}
-        onClose={() => setSelectedCustomer(null)}
-    />
-)}
 
-{notesCustomer && (
-    <div
-        className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-        onClick={() => setNotesCustomer(null)}
-    >
-        <div
-            className="bg-white rounded-2xl w-full max-w-lg max-h-[85vh] flex flex-col shadow-xl"
-            onClick={e => e.stopPropagation()}
-        >
-            <div className="flex items-start justify-between gap-4 border-b border-slate-100 p-5">
-                <div>
-                    <h3 className="text-xl font-bold text-slate-900">
-                        Call Notes
-                    </h3>
-                    <p className="mt-1 text-sm text-slate-500">
-                        {notesCustomer.name}
-                        {" · "}
-                        {notesCustomer.lastCallOutcome}
-                    </p>
-                </div>
+            {/* VIEW DETAILS POPUP (blue card first, then Call / SMS / Email) */}
+            {viewCustomer && (
+                <CustomerViewModal
+                    customer={viewCustomer}
+                    underReview={isUnderManagerReview(viewCustomer.id)}
+                    viewOnly={viewOnly}
+                    callOutcome={
+                        todaysCallOf(callLogs, viewCustomer.id)?.outcome || ""
+                    }
+                    onClose={() => setViewCustomer(null)}
+                    onCall={callFromView}
+                    onSms={() => setSmsCustomer(viewCustomer)}
+                    onEmail={() => openEmail(viewCustomer)}
+                />
+            )}
 
-                <button
-                    type="button"
-                    onClick={() => setNotesCustomer(null)}
-                    className="text-slate-400 hover:text-slate-600 text-xl leading-none"
-                    aria-label="Close"
+            {/* SMS SENT POPUP */}
+            {smsCustomer && (
+                <div
+                    className="fixed inset-0 bg-black/50 z-[70] flex items-center justify-center p-4"
+                    onClick={() => setSmsCustomer(null)}
                 >
-                    ✕
-                </button>
-            </div>
-
-            <div className="p-5 overflow-y-auto">
-                <FormattedCallNotes notes={notesCustomer.lastCallNotes} />
-            </div>
-        </div>
-    </div>
-)}
-{historyCustomer && (
-    <div
-        className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-        onClick={() => setHistoryCustomer(null)}
-    >
-        <div
-            className="bg-white rounded-2xl w-full max-w-xl max-h-[85vh] flex flex-col shadow-xl"
-            onClick={e => e.stopPropagation()}
-        >
-            <div className="flex items-start justify-between gap-4 border-b border-slate-100 p-5">
-                <div>
-                    <h3 className="text-xl font-bold text-slate-900">
-                        Call History
-                    </h3>
-                    <p className="mt-1 text-sm text-slate-500">
-                        {historyCustomer.name}
-                        {" · "}
-                        {previousCallsOf(callLogs, historyCustomer.id).length} previous call(s)
-                    </p>
-                </div>
-
-                <button
-                    type="button"
-                    onClick={() => setHistoryCustomer(null)}
-                    className="text-slate-400 hover:text-slate-600 text-xl leading-none"
-                    aria-label="Close"
-                >
-                    ✕
-                </button>
-            </div>
-
-            <div className="p-5 overflow-y-auto space-y-3">
-                {previousCallsOf(callLogs, historyCustomer.id).map(call => (
                     <div
-                        key={call.id}
-                        className="rounded-xl border border-slate-200 p-4"
+                        className="bg-white rounded-2xl p-6 w-full max-w-sm text-center"
+                        onClick={e => e.stopPropagation()}
                     >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span
-                                className={`px-2.5 py-1 rounded-full text-xs font-medium ${outcomeBadge(call.outcome)}`}
-                            >
-                                {call.outcome}
-                            </span>
-
-                            <span className="text-xs text-slate-400">
-                                {new Date(call.date).toLocaleString(undefined, {
-                                    day: "numeric",
-                                    month: "short",
-                                    year: "numeric",
-                                    hour: "numeric",
-                                    minute: "2-digit"
-                                })}
-                            </span>
+                        <div className="mx-auto mb-3 w-12 h-12 rounded-full bg-green-100 text-green-700 flex items-center justify-center">
+                            <MessageSquare size={22} />
                         </div>
 
-                        <div className="mt-3 text-sm">
-                            {call.notes ? (
-                                <FormattedCallNotes notes={call.notes} />
-                            ) : (
-                                <p className="text-slate-400">
-                                    No notes recorded for this call.
-                                </p>
-                            )}
-                        </div>
+                        <h3 className="text-lg font-bold text-slate-900">SMS sent</h3>
+
+                        <p className="text-sm text-slate-500 mt-1">
+                            Your SMS to {smsCustomer.name} has been sent.
+                        </p>
+
+                        <button
+                            type="button"
+                            onClick={() => setSmsCustomer(null)}
+                            className="mt-5 w-full brand-gradient text-white p-3 rounded-lg font-medium"
+                        >
+                            OK
+                        </button>
                     </div>
-                ))}
-            </div>
-        </div>
-    </div>
-)}
-{emailCustomer && (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-
-        <div className="bg-white rounded-2xl p-6 w-full max-w-lg">
-
-            <h2 className="text-2xl font-bold text-slate-900 mb-1">
-                {emailEditing ? "Edit Email" : "Send Email"}
-            </h2>
-
-            <p className="text-sm text-slate-500 mb-5">
-                To: {emailCustomer.name} ({emailCustomer.email})
-            </p>
-
-            <p className="text-xs font-semibold text-slate-500 mb-1">
-                SUBJECT
-            </p>
-
-            {emailEditing ? (
-                <input
-                    type="text"
-                    value={emailDraft.subject}
-                    onChange={e =>
-                        setEmailDraft({ ...emailDraft, subject: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg p-3 text-sm font-medium text-slate-900 mb-4 outline-none focus:ring-2 focus:ring-blue-500"
-                />
-            ) : (
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm font-medium text-slate-900 mb-4">
-                    {emailDraft.subject}
                 </div>
             )}
 
-            <p className="text-xs font-semibold text-slate-500 mb-1">
-                MESSAGE
-            </p>
-
-            {emailEditing ? (
-                <textarea
-                    rows={10}
-                    value={emailDraft.message}
-                    onChange={e =>
-                        setEmailDraft({ ...emailDraft, message: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg p-4 text-sm text-slate-800 mb-2 outline-none focus:ring-2 focus:ring-blue-500"
+            {/* CALL FLOW (Yes / No, then Live Assist or Call Recap, then result form) */}
+            {selectedCustomer && (
+                <CallModal
+                    key={selectedCustomer.id}
+                    customer={selectedCustomer}
+                    user={user}
+                    attendCallback={attendCallback}
+                    onAttendDone={onAttendDone}
+                    onRefresh={onRefresh}
+                    onClose={() => setSelectedCustomer(null)}
                 />
-            ) : (
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 text-sm text-slate-800 whitespace-pre-line mb-6">
-                    {emailDraft.message}
+            )}
+
+            {/* EMAIL POPUP (unchanged template) */}
+            {emailCustomer && (
+                <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+
+                    <div className="bg-white rounded-2xl p-6 w-full max-w-lg">
+
+                        <h2 className="text-2xl font-bold text-slate-900 mb-1">
+                            {emailEditing ? "Edit Email" : "Send Email"}
+                        </h2>
+
+                        <p className="text-sm text-slate-500 mb-5">
+                            To: {emailCustomer.name} ({emailCustomer.email})
+                        </p>
+
+                        <p className="text-xs font-semibold text-slate-500 mb-1">
+                            SUBJECT
+                        </p>
+
+                        {emailEditing ? (
+                            <input
+                                type="text"
+                                value={emailDraft.subject}
+                                onChange={e =>
+                                    setEmailDraft({ ...emailDraft, subject: e.target.value })
+                                }
+                                className="w-full border border-slate-300 rounded-lg p-3 text-sm font-medium text-slate-900 mb-4 outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                        ) : (
+                            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm font-medium text-slate-900 mb-4">
+                                {emailDraft.subject}
+                            </div>
+                        )}
+
+                        <p className="text-xs font-semibold text-slate-500 mb-1">
+                            MESSAGE
+                        </p>
+
+                        {emailEditing ? (
+                            <textarea
+                                rows={10}
+                                value={emailDraft.message}
+                                onChange={e =>
+                                    setEmailDraft({ ...emailDraft, message: e.target.value })
+                                }
+                                className="w-full border border-slate-300 rounded-lg p-4 text-sm text-slate-800 mb-2 outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                        ) : (
+                            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 text-sm text-slate-800 whitespace-pre-line mb-6">
+                                {emailDraft.message}
+                            </div>
+                        )}
+
+                        {emailEditing && (
+                            <button
+                                onClick={resetEmail}
+                                className="text-xs text-blue-600 mb-6"
+                            >
+                                Reset to standard template
+                            </button>
+                        )}
+
+                        <div className="grid grid-cols-3 gap-3">
+                            <button
+                                onClick={sendEmail}
+                                disabled={!emailDraft.subject.trim() || !emailDraft.message.trim()}
+                                className="brand-gradient text-white p-3 rounded-lg font-medium disabled:opacity-50"
+                            >
+                                Send Email
+                            </button>
+
+                            <button
+                                onClick={() => setEmailEditing(!emailEditing)}
+                                className="bg-sky-100 text-sky-700 p-3 rounded-lg font-medium"
+                            >
+                                {emailEditing ? "Done" : "Edit"}
+                            </button>
+
+                            <button
+                                onClick={closeEmail}
+                                className="border border-slate-300 text-slate-600 p-3 rounded-lg font-medium"
+                            >
+                                Cancel
+                            </button>
+                        </div>
+
+                    </div>
                 </div>
             )}
-
-            {emailEditing && (
-                <button
-                    onClick={resetEmail}
-                    className="text-xs text-blue-600 mb-6"
-                >
-                    Reset to standard template
-                </button>
-            )}
-
-            <div className="grid grid-cols-3 gap-3">
-                <button
-                    onClick={sendEmail}
-                    disabled={!emailDraft.subject.trim() || !emailDraft.message.trim()}
-                    className="brand-gradient text-white p-3 rounded-lg font-medium disabled:opacity-50"
-                >
-                    Send Email
-                </button>
-
-                <button
-                    onClick={() => setEmailEditing(!emailEditing)}
-                    className="bg-sky-100 text-sky-700 p-3 rounded-lg font-medium"
-                >
-                    {emailEditing ? "Done" : "Edit"}
-                </button>
-
-                <button
-                    onClick={closeEmail}
-                    className="border border-slate-300 text-slate-600 p-3 rounded-lg font-medium"
-                >
-                    Cancel
-                </button>
-            </div>
-
-        </div>
-    </div>
-)}
 
             {customers.length === 0 && (
                 <p className="text-center text-slate-500 py-8">
@@ -4270,11 +4242,10 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
         tab === "callback" ? isCallbackRequested(item) : !isCallbackRequested(item)
     );
 
-    const categories = [
+        const categories = [
         "Overdue",
         "Due Today",
-        "Upcoming",
-        "Completed"
+        "Upcoming"
     ];
 
     return (
@@ -4309,7 +4280,7 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                 ))}
             </div>
 
-            <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="grid sm:grid-cols-3 gap-4">
                 {categories.map(category => (
                     <div
                         key={category}
@@ -4336,128 +4307,140 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                 </div>
             )}
 
-            {categories.map(category => {
-                const categoryItems = myItems.filter(
-                    item => getCategory(item) === category
-                );
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+                {categories.map(category => {
+                    const categoryItems = myItems.filter(
+                        item => getCategory(item) === category
+                    );
 
-                if (categoryItems.length === 0) return null;
+                    return (
+                        <div
+                            key={category}
+                            className="bg-white rounded-2xl card-shadow flex flex-col max-h-[70vh]"
+                        >
+                            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+                                <h3 className="text-lg font-bold text-slate-900">
+                                    {category}
+                                </h3>
 
-                return (
-                    <div
-                        key={category}
-                        className="bg-white rounded-2xl p-5 card-shadow"
-                    >
-                        <h3 className="text-lg font-bold text-slate-900 mb-4">
-                            {category}
-                        </h3>
+                                <span className="text-sm font-semibold text-slate-500">
+                                    {categoryItems.length}
+                                </span>
+                            </div>
 
-                        <div className="space-y-4">
-                            {categoryItems.map(item => (
-                                <div
-                                    key={item.id}
-                                    className="border rounded-xl p-4"
-                                >
-                                    <div className="flex flex-col md:flex-row md:justify-between gap-3">
-                                        <div>
-                                            <p className="font-semibold">
-                                                {item.customerName || "Customer"}
-                                            </p>
+                            <div className="p-4 space-y-4 overflow-y-auto">
+                                {categoryItems.length === 0 && (
+                                    <p className="text-center text-sm text-slate-400 py-6">
+                                        No follow-ups here
+                                    </p>
+                                )}
 
-                                            <p className="text-sm text-slate-500 mt-1">
-                                                Callback:{" "}
-                                                {new Date(item.dueAt).toLocaleString()}
-                                            </p>
-
-                                            <p className="text-sm text-slate-500 mt-1">
-                                                Reason: {item.reason || "Customer follow-up"}
-                                            </p>
-
-                                            {item.callbackNumber > 0 && (
-                                                <p className="text-xs text-slate-400 mt-1">
-                                                    Attempt: {item.callbackNumber}
+                                {categoryItems.map(item => (
+                                    <div
+                                        key={item.id}
+                                        className="border rounded-xl p-4"
+                                    >
+                                        <div className="flex flex-col md:flex-row md:justify-between gap-3">
+                                            <div>
+                                                <p className="font-semibold">
+                                                    {item.customerName || "Customer"}
                                                 </p>
-                                            )}
-                                        </div>
 
-                                            {item.status !== "Completed" && item.status !== "Closed" && (
-                                            <div className="flex flex-wrap gap-2">
-                                                {item.isCustomerCallback ? (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => onAttend && onAttend(item)}
-                                                            className="bg-green-600 text-white px-3 py-2 rounded-lg text-sm"
-                                                        >
-                                                            Attend Call
-                                                        </button>
+                                                <p className="text-sm text-slate-500 mt-1">
+                                                    Callback:{" "}
+                                                    {new Date(item.dueAt).toLocaleString()}
+                                                </p>
 
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => onCustomerReschedule && onCustomerReschedule(item)}
-                                                            className="brand-gradient text-white px-3 py-2 rounded-lg text-sm"
-                                                        >
-                                                            Reschedule
-                                                        </button>
+                                                <p className="text-sm text-slate-500 mt-1">
+                                                    Reason: {item.reason || "Customer follow-up"}
+                                                </p>
+
+                                                {item.callbackNumber > 0 && (
+                                                    <p className="text-xs text-slate-400 mt-1">
+                                                        Attempt: {item.callbackNumber}
+                                                    </p>
+                                                )}
+                                            </div>
+
+                                                {item.status !== "Completed" && item.status !== "Closed" && (
+                                                <div className="flex flex-wrap gap-2">
+                                                    {item.isCustomerCallback ? (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => onAttend && onAttend(item)}
+                                                                className="bg-green-600 text-white px-3 py-2 rounded-lg text-sm"
+                                                            >
+                                                                Attend Call
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => onCustomerReschedule && onCustomerReschedule(item)}
+                                                                className="brand-gradient text-white px-3 py-2 rounded-lg text-sm"
+                                                            >
+                                                                Reschedule
+                                                            </button>
 
                                                        
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => completeFollowup(item.id)}
-                                                            className="bg-green-600 text-white px-3 py-2 rounded-lg text-sm"
-                                                        >
-                                                            Mark Completed
-                                                        </button>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => completeFollowup(item.id)}
+                                                                className="bg-green-600 text-white px-3 py-2 rounded-lg text-sm"
+                                                            >
+                                                                Mark Completed
+                                                            </button>
 
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => startReschedule(item)}
-                                                            className="brand-gradient text-white px-3 py-2 rounded-lg text-sm"
-                                                        >
-                                                            Reschedule
-                                                        </button>
-                                                    </>
-                                                )}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => startReschedule(item)}
+                                                                className="brand-gradient text-white px-3 py-2 rounded-lg text-sm"
+                                                            >
+                                                                Reschedule
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <CallbackDetails item={item} />
+
+                                        {editingId === item.id && (
+                                            <div className="mt-4 flex flex-col sm:flex-row gap-2">
+                                                <input
+                                                    type="datetime-local"
+                                                    value={newDate}
+                                                    onChange={e => setNewDate(e.target.value)}
+                                                    className="border rounded-lg p-2"
+                                                />
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => saveReschedule(item.id)}
+                                                    className="brand-gradient text-white px-4 py-2 rounded-lg"
+                                                >
+                                                    Save Date
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setEditingId(null)}
+                                                    className="border px-4 py-2 rounded-lg"
+                                                >
+                                                    Cancel
+                                                </button>
                                             </div>
                                         )}
                                     </div>
-                                    <CallbackDetails item={item} />
-
-                                    {editingId === item.id && (
-                                        <div className="mt-4 flex flex-col sm:flex-row gap-2">
-                                            <input
-                                                type="datetime-local"
-                                                value={newDate}
-                                                onChange={e => setNewDate(e.target.value)}
-                                                className="border rounded-lg p-2"
-                                            />
-
-                                            <button
-                                                type="button"
-                                                onClick={() => saveReschedule(item.id)}
-                                                className="brand-gradient text-white px-4 py-2 rounded-lg"
-                                            >
-                                                Save Date
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setEditingId(null)}
-                                                className="border px-4 py-2 rounded-lg"
-                                            >
-                                                Cancel
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
+                                ))}
+                            </div>
                         </div>
-                    </div>
-                );
-            })}
+                    );
+                })}
+            </div>
 
             {myItems.length === 0 && (
                 <div className="bg-white rounded-2xl p-8 text-center text-slate-500 card-shadow">
@@ -4542,7 +4525,7 @@ const DETAIL_SECTIONS = [
     {
         title: "Product",
         fields: [
-            ["product_interest", "Product Interest"],
+            ["product_interest", "Recommended Product"],
             ["existing_products", "Existing Products"],
             ["requested_amount", "Requested Amount", "money"]
         ]
@@ -4576,8 +4559,7 @@ const DETAIL_SECTIONS = [
     }
 ];
 
-
-function CustomerDetailsCard({ customer }) {
+function CustomerDetailsCard({ customer, actions = null }) {
     const hasValue = v => v !== undefined && v !== null && String(v).trim() !== "";
 
     const valueOf = key =>
@@ -4603,13 +4585,14 @@ function CustomerDetailsCard({ customer }) {
         }))
         .filter(section => section.items.length > 0);
 
+    // Recommended product = product_interest
     const product = customer.product_interest;
     const score = Number(customer.propensity);
 
     return (
         <div className="mb-5 rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
 
-            {/* HEADER */}
+            {/* HEADER (blue card) */}
             <div className="brand-gradient flex items-center gap-3 p-4 text-white">
                 <div className="w-11 h-11 shrink-0 rounded-full bg-white/20 flex items-center justify-center text-lg font-bold">
                     {String(customer.name || "?").trim().charAt(0).toUpperCase()}
@@ -4617,16 +4600,23 @@ function CustomerDetailsCard({ customer }) {
 
                 <div className="min-w-0 flex-1">
                     <p className="font-bold text-base truncate">{customer.name}</p>
-                    <p className="text-xs text-white/80 truncate">
-                        {product || "Customer"}
-                    </p>
+                    <p className="text-xs text-white/80 truncate">Customer</p>
                 </div>
 
-                {Number.isFinite(score) && hasValue(customer.propensity) && (
-                    <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-blue-700">
-                        Propensity {score}%
-                    </span>
-                )}
+                {/* Recommended product sits next to propensity */}
+                <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                    {Number.isFinite(score) && hasValue(customer.propensity) && (
+                        <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-blue-700">
+                            Propensity {score}%
+                        </span>
+                    )}
+
+                    {product && (
+                        <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-bold text-white">
+                            Recommended: {product}
+                        </span>
+                    )}
+                </div>
             </div>
 
             {/* PRIVACY NOTE */}
@@ -4634,11 +4624,16 @@ function CustomerDetailsCard({ customer }) {
                 <span>🔒</span>
                 Phone number and email are hidden for privacy
             </div>
+
             {customer.reason && (
-    <div className="border-b border-blue-100 bg-blue-50 px-4 py-3 text-sm text-slate-700">
-        <b>Why this customer:</b> {customer.reason}
-    </div>
-)}
+                <div className="border-b border-blue-100 bg-blue-50 px-4 py-3 text-sm text-slate-700">
+                    <b>Why this customer:</b> {customer.reason}
+                </div>
+            )}
+
+            {/* CALL / SMS / EMAIL buttons appear here, under "Why this customer" */}
+            {actions}
+
             {/* DETAILS */}
             <div className="space-y-4 bg-white p-4">
                 {sections.map(section => (
@@ -5118,17 +5113,7 @@ function CallModal({
             )}
             <div className="bg-white rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
 
-                <div className="flex items-start justify-between gap-4 mb-5">
-                    <div>
-                        <h2 className="text-2xl font-bold text-slate-900">
-                            Call Customer
-                        </h2>
-                        <p className="text-sm text-slate-500 mt-1">
-                            {customer.name}
-{customer.product_interest ? ` · ${customer.product_interest}` : ""}
-                        </p>
-                    </div>
-
+                                <div className="flex justify-end mb-2">
                     <button
                         type="button"
                         onClick={onClose}
@@ -5178,7 +5163,7 @@ function CallModal({
                         <div className="grid grid-cols-2 gap-3">
                             <button
                                 type="button"
-                                onClick={() => setStep("form")}
+                                onClick={() => setStep("mode")}
                                 className="bg-green-600 text-white p-3 rounded-lg"
                             >
                                 Yes
@@ -5202,7 +5187,71 @@ function CallModal({
                         </button>
                     </>
                 )}
+                                {step === "mode" && (
+                    <>
+                        <p className="font-semibold text-slate-900 mb-1">
+                            Would you like AI Live Assist during the call, or an AI Call Recap?
+                        </p>
 
+                        <p className="text-sm text-slate-500 mb-4">
+                            Live Assist helps you while you talk. Call Recap summarises the conversation.
+                        </p>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <button
+                                type="button"
+                                onClick={() => setStep("live")}
+                                className="brand-gradient text-white p-3 rounded-lg font-medium"
+                            >
+                                AI Live Assist
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setStep("recap")}
+                                className="bg-blue-50 text-blue-700 border border-blue-200 p-3 rounded-lg font-medium"
+                            >
+                                AI Call Recap
+                            </button>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => setStep("form")}
+                            className="w-full mt-4 text-slate-500"
+                        >
+                            Skip, go straight to call result
+                        </button>
+                    </>
+                )}
+
+                {step === "live" && (
+                    <>
+                        <AIAssistant customers={[customer]} />
+
+                        <button
+                            type="button"
+                            onClick={() => setStep("form")}
+                            className="w-full mt-5 brand-gradient text-white p-3 rounded-lg"
+                        >
+                            Continue to call result
+                        </button>
+                    </>
+                )}
+
+                {step === "recap" && (
+                    <>
+                        <AIAssistant2 customers={[customer]} user={user} />
+
+                        <button
+                            type="button"
+                            onClick={() => setStep("form")}
+                            className="w-full mt-5 brand-gradient text-white p-3 rounded-lg"
+                        >
+                            Continue to call result
+                        </button>
+                    </>
+                )}
                 {step === "form" && (
                     <form onSubmit={saveCall}>
                         <label className="block mb-2 font-medium">
@@ -7530,6 +7579,55 @@ function PerformancePanel({ customers, user }) {
                 </div>
 
             </div>
+              {/* PERFORMANCE SUMMARY */}
+
+            <div className="bg-slate-950 text-white rounded-2xl p-6">
+
+                <h3 className="text-lg font-bold text-white-900 mb-4">
+                    Performance Summary
+                </h3>
+
+                <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
+
+                    <div>
+                        <p className="text-slate-400 text-sm">
+                            Conversion Rate
+                        </p>
+                        <p className="text-2xl font-bold mt-2">
+                            {conversionRate.toFixed(1)}%
+                        </p>
+                    </div>
+
+                    <div>
+                        <p className="text-slate-400 text-sm">
+                            Follow-up Completion
+                        </p>
+                        <p className="text-2xl font-bold mt-2">
+                            {followupCompletionRate.toFixed(1)}%
+                        </p>
+                    </div>
+
+                    <div>
+                        <p className="text-slate-400 text-sm">
+                            Calls in Selected Period
+                        </p>
+                        <p className="text-2xl font-bold mt-2">
+                            {totalCalls}
+                        </p>
+                    </div>
+
+                    <div>
+                        <p className="text-slate-400 text-sm">
+                            Outstanding Follow-ups
+                        </p>
+                        <p className="text-2xl font-bold mt-2">
+                            {pendingFollowups}
+                        </p>
+                    </div>
+
+                </div>
+
+            </div>
 
             {/* SECONDARY KPI CARDS */}
 
@@ -7996,55 +8094,7 @@ function PerformancePanel({ customers, user }) {
 
             </div>
 
-            {/* PERFORMANCE SUMMARY */}
-
-            <div className="bg-slate-950 text-white rounded-2xl p-6">
-
-                <h3 className="text-lg font-bold text-white-900 mb-4">
-                    Performance Summary
-                </h3>
-
-                <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
-
-                    <div>
-                        <p className="text-slate-400 text-sm">
-                            Conversion Rate
-                        </p>
-                        <p className="text-2xl font-bold mt-2">
-                            {conversionRate.toFixed(1)}%
-                        </p>
-                    </div>
-
-                    <div>
-                        <p className="text-slate-400 text-sm">
-                            Follow-up Completion
-                        </p>
-                        <p className="text-2xl font-bold mt-2">
-                            {followupCompletionRate.toFixed(1)}%
-                        </p>
-                    </div>
-
-                    <div>
-                        <p className="text-slate-400 text-sm">
-                            Calls in Selected Period
-                        </p>
-                        <p className="text-2xl font-bold mt-2">
-                            {totalCalls}
-                        </p>
-                    </div>
-
-                    <div>
-                        <p className="text-slate-400 text-sm">
-                            Outstanding Follow-ups
-                        </p>
-                        <p className="text-2xl font-bold mt-2">
-                            {pendingFollowups}
-                        </p>
-                    </div>
-
-                </div>
-
-            </div>
+          
             {/* PASTE THE POPUP HERE */}
                         {/* VIEW NOTES POPUP */}
 
