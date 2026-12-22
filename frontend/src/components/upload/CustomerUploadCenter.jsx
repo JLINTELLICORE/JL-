@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import {
     UploadCloud, FileSpreadsheet, Check, X, AlertTriangle, XCircle, Users, UserPlus, UserCheck,
     RefreshCw, Equal, SkipForward, Pencil, Search, ChevronUp, ChevronDown, ChevronLeft, ChevronRight,
-    ArrowRight, Download, Loader2, ShieldAlert, Copy, History, Layers, Eye, Sparkles, CheckCircle2, MinusCircle
+    ArrowRight, Download, Loader2, ShieldAlert, Copy, History, Layers, Eye, CheckCircle2, MinusCircle
 } from "lucide-react";
 import API from "../../api";
 import { flushSync, refreshFromDatabase } from "../../dataSync";
@@ -50,7 +50,8 @@ const FIELD_OF_COLUMN = {
     occupation: "employment_type", location: "city", propensity: "propensity_score_demo"
 };
 
-const fmtMoney = (v) => (v === "" || v === null || v === undefined || isNaN(Number(v)) ? v : `₹${Number(v).toLocaleString("en-IN")}`);
+// Plain number, exactly as it is saved: no ₹ and no commas (the file is preprocessed to this form)
+const fmtMoney = (v) => (v === "" || v === null || v === undefined || isNaN(Number(v)) ? v : String(Number(v)));
 const fmtValue = (field, v) => {
     if (v === null || v === undefined || v === "") return "—";
     return MONEY_FIELDS.has(field) ? fmtMoney(v) : String(v);
@@ -153,7 +154,7 @@ function CleanedNote({ note, label }) {
 }
 
 const CleanedTitle = ({ children = "Cleaned automatically" }) => (
-    <div className="flex items-center gap-1.5 font-bold text-sky-300 mb-2"><Sparkles size={12} /> {children}</div>
+    <div className="flex items-center gap-1.5 font-bold text-sky-300 mb-2">{children}</div>
 );
 
 function ChangeHistory({ entries }) {
@@ -227,7 +228,7 @@ function RowCleaned({ notes }) {
                 </>
             }
         >
-            <Sparkles size={11} /> {list.length}
+            {list.length} cleaned
         </Hover>
     );
 }
@@ -259,7 +260,7 @@ function PreprocessingChip({ parsed }) {
                 </>
             }
         >
-            <Sparkles size={13} /> {notes.length} value{notes.length === 1 ? "" : "s"} cleaned{fixes.length > 0 ? `, ${fixes.length} column name${fixes.length === 1 ? "" : "s"} matched` : ""}
+            {notes.length} value{notes.length === 1 ? "" : "s"} cleaned{fixes.length > 0 ? `, ${fixes.length} column name${fixes.length === 1 ? "" : "s"} matched` : ""}
         </Hover>
     );
 }

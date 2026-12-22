@@ -139,11 +139,19 @@ function coerce(type, raw) {
     };
 
     if (type === "money") {
-        // "â‚¹" and a leading "?" are what ₹ turns into when Excel saves a CSV without UTF-8
-        strip(/₹|â‚¹|^[?\uFFFD]\s*(?=\d)/g, "currency symbol");
-        strip(/^\s*(rs\.?|inr)|(rs\.?|inr)\s*$/g, "currency symbol");
+        // Another currency must not be saved as if it were rupees.
+        // (Â, Ã and â mark a broken ₹, which can itself contain a € sign.)
+        if (/[$€£¥]|usd|eur|gbp|aed/.test(t) && !/[âãÂÃ]/.test(t)) {
+            return { value: "", state: "removed", why: "Not in rupees, left blank" };
+        }
+        strip(/₹|₨|रु\.?/g, "₹ symbol");
+        strip(/^\s*(rs\.?|inr|rupees?)|(rs\.?|inr|rupees?|only)\s*$/g, "Rs / INR");
+        // ₹ turns into signs like â‚¹, ?, □ or � when a file is saved in the wrong format
+        t = t.trim();
+        strip(/^[^a-z0-9.-]+(?=[\d.])/, "broken ₹ symbol");
         strip(/\s*(\/\s*|per\s*)(month|mo)\.?$|\s*p\.?m\.?$/, "“per month”");
         strip(/\/-\s*$/, "“/-”");
+        strip(/\s*(rs\.?|inr|rupees?)\s*$/, "Rs / INR");
     }
     strip(/,/g, "commas");
     if (type === "percent") strip(/\s*%$/, "% sign");
@@ -271,6 +279,19 @@ function cleanRows(rows) {
     return { rows: out, notes };
 }
 
+// Excel saves text files as UTF-8, UTF-16 ("Unicode Text") or Windows-1252 (plain "CSV").
+// Reading them all as UTF-8 is what turns ₹ and accented letters into odd symbols.
+async function readText(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+    try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+        return new TextDecoder("windows-1252").decode(bytes);
+    }
+}
+
 async function readRows(file) {
     const ext = (file.name.split(".").pop() || "").toLowerCase();
 
@@ -296,7 +317,7 @@ async function readRows(file) {
         return values.map((v) => Object.fromEntries(columns.map((c, i) => [c, v[i]])));
     }
 
-    const text = await file.text();
+    const text = await readText(file);
     if (text.includes("\u0000")) {
         throw new Error("This file looks like a binary file. Use CSV, Excel (.xlsx / .xls), JSON, TSV or TXT.");
     }

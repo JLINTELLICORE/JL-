@@ -2015,6 +2015,7 @@ function DashboardPage({ user, onLogout }) {
     const [rescheduleItem, setRescheduleItem] = useState(null);
     const [followupVersion, setFollowupVersion] = useState(0);
     const [customerTab, setCustomerTab] = useState("today");
+    const [dashboardTab, setDashboardTab] = useState("insights"); // "insights" | "team"
     
     // Message shown after a Manager reassignment request is created.
     const [callbackNotice, setCallbackNotice] = useState("");
@@ -2455,19 +2456,39 @@ if (active === "Pipeline Approvals" && isSuper) {
             );
         }
 
-        // Dashboard on the left, Team Performance on the right (stacked on small screens).
-        // @container lets the cards inside each half size themselves to the half, not the screen.
+        // One page, two views: Manager Insights or Team Performance.
         if (active === "Dashboard") {
             return (
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 items-start">
-                    <div className="@container min-w-0">
-                        <InsightsPanel customers={customers} />
+                <>
+                    <div className="mb-6 inline-flex gap-1 rounded-xl border border-slate-200 bg-white p-1" role="tablist">
+                        {[
+                            ["insights", "Manager Insights", BrainCircuit],
+                            ["team", "Team Performance", BarChart3]
+                        ].map(([key, label, Icon]) => (
+                            <button
+                                key={key}
+                                type="button"
+                                role="tab"
+                                aria-selected={dashboardTab === key}
+                                onClick={() => setDashboardTab(key)}
+                                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+                                    dashboardTab === key
+                                        ? "brand-gradient text-white"
+                                        : "text-slate-600 hover:bg-slate-50"
+                                }`}
+                            >
+                                <Icon size={16} />
+                                {label}
+                            </button>
+                        ))}
                     </div>
 
-                    <div className="@container min-w-0">
-                        <PerformancePanel customers={customers} user={user} />
+                    <div className="@container">
+                        {dashboardTab === "insights"
+                            ? <InsightsPanel customers={customers} />
+                            : <PerformancePanel customers={customers} user={user} />}
                     </div>
-                </div>
+                </>
             );
         }
 
@@ -5657,34 +5678,29 @@ function IntentVerificationPanel({ user }) {
                 new Date(b.date) - new Date(a.date)
         );
 
-    // One group per customer, so a customer called twice is named once.
-    // Groups: latest call first. Inside a group: History 1 = first call of the day.
+    // One row per customer. History 1 = the first call of the day.
+    // Built from all of today's calls, so the outcome filter never renumbers them.
     const customerKeyOf = log =>
         String(log.customerId || log.customerName || log.id);
 
-    // Numbered from all of today's calls, so a filter never renumbers them.
-    const historyNo = {};
-    const callsToday = {};
+    const historiesOf = {};
     logs
         .filter(log => isSameDay(log.date))
         .filter(log => isManager || log.salesId === user.id)
         .sort((a, b) => new Date(a.date) - new Date(b.date))
         .forEach(log => {
-            const key = customerKeyOf(log);
-            callsToday[key] = (callsToday[key] || 0) + 1;
-            historyNo[String(log.id)] = callsToday[key];
+            (historiesOf[customerKeyOf(log)] ||= []).push(log);
         });
 
-    const groupMap = new Map();
+    // visibleLogs is newest first, so the row shows the latest matching call.
+    const customerRows = [];
+    const seenCustomers = new Set();
     visibleLogs.forEach(log => {
         const key = customerKeyOf(log);
-        if (!groupMap.has(key)) groupMap.set(key, []);
-        groupMap.get(key).push(log);
+        if (seenCustomers.has(key)) return;
+        seenCustomers.add(key);
+        customerRows.push(log);
     });
-    const customerGroups = [...groupMap.entries()].map(([key, calls]) => ({
-        key,
-        calls: [...calls].reverse()
-    }));
 
     const resultById = Object.fromEntries(
         results.map(item => [
@@ -5996,7 +6012,7 @@ function IntentVerificationPanel({ user }) {
 
                             {" · "}
 
-                            {customerGroups.length} {customerGroups.length === 1 ? "customer" : "customers"}
+                            {customerRows.length} {customerRows.length === 1 ? "customer" : "customers"}
                             {" · "}
                             {visibleLogs.length} {visibleLogs.length === 1 ? "call" : "calls"}
 
@@ -6096,23 +6112,34 @@ function IntentVerificationPanel({ user }) {
                             </thead>
 
                             <tbody>
-                                {customerGroups.flatMap(group => group.calls.map((log, index) => {
+                                {customerRows.map(log => {
                                     const result = resultById[String(log.id)];
+                                    const histories = historiesOf[customerKeyOf(log)] || [log];
+
+                                    // Problems in this customer's other calls must not stay hidden in the popup.
+                                    const otherProblems = histories
+                                        .map((call, index) => ({
+                                            id: call.id,
+                                            number: index + 1,
+                                            comparison: resultById[String(call.id)]?.comparison
+                                        }))
+                                        .filter(item =>
+                                            String(item.id) !== String(log.id) &&
+                                            ["Mismatch", "Needs Review"].includes(item.comparison)
+                                        );
 
                                     return (
                                         <tr
                                             key={log.id}
-                                            className={`${index === 0 ? "border-t border-slate-100" : ""} hover:bg-slate-50/70`}
+                                            className="border-t border-slate-100 hover:bg-slate-50/70"
                                         >
                                             <td className="p-3 text-slate-900">
-                                                {index === 0 && (
-                                                    <span className="block font-semibold">
-                                                        {log.customerName || log.customerId || "Customer"}
-                                                    </span>
-                                                )}
-                                                {callsToday[group.key] > 1 && (
-                                                    <span className="mt-1 inline-block rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
-                                                        History {historyNo[String(log.id)]}
+                                                <span className="block font-semibold">
+                                                    {log.customerName || log.customerId || "Customer"}
+                                                </span>
+                                                {histories.length > 1 && (
+                                                    <span className="block text-xs text-slate-500">
+                                                        {histories.length} calls today{filter === "All" ? ", latest shown" : ""}
                                                     </span>
                                                 )}
                                             </td>
@@ -6149,6 +6176,11 @@ function IntentVerificationPanel({ user }) {
                                                         {log.verificationStatus || "Not Verified"}
                                                     </span>
                                                 )}
+                                                {otherProblems.map(item => (
+                                                    <span key={item.id} className="mt-1.5 block text-xs text-amber-700">
+                                                        History {item.number}: {item.comparison}
+                                                    </span>
+                                                ))}
                                             </td>
 
                                             <td className="p-3">
@@ -6163,7 +6195,7 @@ function IntentVerificationPanel({ user }) {
                                             </td>
                                         </tr>
                                     );
-                                }))}
+                                })}
                             </tbody>
                         </table>
                     </div>
@@ -6186,6 +6218,7 @@ function IntentVerificationPanel({ user }) {
             {/* CALL NOTES POPUP */}
             {viewLog && (() => {
                 const viewResult = resultById[String(viewLog.id)];
+                const histories = historiesOf[customerKeyOf(viewLog)] || [viewLog];
 
                 return (
                     <div
@@ -6205,8 +6238,6 @@ function IntentVerificationPanel({ user }) {
                                     <p className="mt-1 text-sm text-slate-500">
                                         {viewLog.customerName || viewLog.customerId || "Customer"}
                                         {" · "}
-                                        {callsToday[customerKeyOf(viewLog)] > 1 &&
-                                            `History ${historyNo[String(viewLog.id)]} · `}
                                         {new Date(viewLog.date).toLocaleString()}
                                         {" · Rep: "}
                                         {viewLog.salesId || "—"}
@@ -6222,6 +6253,38 @@ function IntentVerificationPanel({ user }) {
                                     ✕
                                 </button>
                             </div>
+
+                            {/* One button per call: click a history to see its data */}
+                            {histories.length > 1 && (
+                                <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-slate-100 bg-slate-50 px-5 py-3" role="tablist" aria-label="Call histories">
+                                    {histories.map((call, index) => {
+                                        const selected = String(call.id) === String(viewLog.id);
+                                        const when = new Date(call.date);
+
+                                        return (
+                                            <button
+                                                key={call.id}
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={selected}
+                                                onClick={() => { setShowNotes(false); setViewLog(call); }}
+                                                className={`shrink-0 rounded-xl border px-4 py-2 text-left transition-colors ${
+                                                    selected
+                                                        ? "border-blue-600 bg-blue-600 text-white"
+                                                        : "border-slate-200 bg-white text-slate-700 hover:border-blue-300"
+                                                }`}
+                                            >
+                                                <span className="block text-sm font-semibold">History {index + 1}</span>
+                                                <span className={`block text-xs ${selected ? "text-blue-100" : "text-slate-500"}`}>
+                                                    {when.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                                                    {", "}
+                                                    {when.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", second: "2-digit" })}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
 
                             <div className="p-5 overflow-y-auto space-y-5">
 
@@ -6257,9 +6320,14 @@ function IntentVerificationPanel({ user }) {
             </div>
         </div>
     ) : (
-        <p className="text-sm text-slate-400">
-            No AI analysis is available for this call yet.
-        </p>
+        <div className="rounded-xl border border-slate-200 p-4 text-sm">
+            <p className="text-slate-500">
+                Rep saved intent: <span className="font-semibold text-slate-800">{viewLog.outcome || "—"}</span>
+            </p>
+            <p className="mt-1 text-slate-500">
+                No AI analysis for this call. Status: {viewLog.verificationStatus || "Not Verified"}
+            </p>
+        </div>
     )}
 
     {/* 2. CUSTOMER NOTES ONLY WHEN THE BUTTON IS CLICKED */}

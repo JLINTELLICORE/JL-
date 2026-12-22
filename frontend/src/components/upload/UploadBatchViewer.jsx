@@ -16,7 +16,7 @@ const ORDER = ["added", "updated", "unchanged", "kept", "skipped", "failed"];
 const PAGE_SIZE = 10;
 
 const MONEY = new Set(["monthly_income", "requested_amount"]);
-const money = (v) => (v === "" || v == null || isNaN(Number(v)) ? v : `₹${Number(v).toLocaleString("en-IN")}`);
+const money = (v) => (v === "" || v == null || isNaN(Number(v)) ? v : String(Number(v)));   // plain number, as saved
 const show = (field, v) => (v === null || v === undefined || v === "" ? "—" : MONEY.has(field) ? money(v) : String(v));
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "");
 const fmtDateTime = (d) => (d ? new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
