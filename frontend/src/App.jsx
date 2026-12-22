@@ -4698,6 +4698,8 @@ function CallModal({
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [reviewNotice, setReviewNotice] = useState("");
+    // "assist" (AI Assist during the call) or "transcript" (recap after the result)
+    const [callMode, setCallMode] = useState("");
 
     // The callback being attended (read fresh from storage).
     const attendingItem =
@@ -5114,8 +5116,8 @@ function CallModal({
                 `${previous} This customer has now asked to reschedule more than 3 times, so a reassignment request was sent to the Manager. The customer has NOT been transferred automatically.`
             );
         }
-        // Answered call: next, save the transcript for AI Call Recap.
-        setStep(outcome === "No Answer" ? "done" : "transcript");
+        // Transcript option: the transcript is saved after the call result.
+        setStep(outcome !== "No Answer" && callMode === "transcript" ? "transcript" : "done");
     }
 
     return (
@@ -5140,7 +5142,6 @@ function CallModal({
                         ✕
                     </button>
                 </div>
-                {step !== "done" && <CustomerDetailsCard customer={customer} />}
                 {attendingItem && step !== "done" && (
                     <div className="mb-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm">
                         <p className="font-semibold text-green-800">
@@ -5207,34 +5208,36 @@ function CallModal({
                                 {step === "mode" && (
                     <>
                         <p className="font-semibold text-slate-900 mb-1">
-                            Would you like AI Live Assist during this call?
+                            Would you like AI Assist or Transcript?
                         </p>
 
                         <p className="text-sm text-slate-500 mb-4">
-                            Live Assist helps you while you talk to the customer.
+                            AI Assist helps you during the call. Transcript is saved after the call result.
                         </p>
 
-                        <button
-                            type="button"
-                            onClick={() => setStep("live")}
-                            className="w-full brand-gradient text-white p-3 rounded-lg font-medium"
-                        >
-                            Yes, use AI Live Assist
-                        </button>
+                        <div className="grid grid-cols-2 gap-3">
+                            <button
+                                type="button"
+                                onClick={() => { setCallMode("assist"); setStep("live"); }}
+                                className="brand-gradient text-white p-3 rounded-lg font-medium"
+                            >
+                                AI Assist
+                            </button>
 
-                        <button
-                            type="button"
-                            onClick={() => setStep("form")}
-                            className="w-full mt-4 text-slate-500"
-                        >
-                            Skip, go straight to call result
-                        </button>
+                            <button
+                                type="button"
+                                onClick={() => { setCallMode("transcript"); setStep("form"); }}
+                                className="bg-blue-50 text-blue-700 border border-blue-200 p-3 rounded-lg font-medium"
+                            >
+                                Transcript
+                            </button>
+                        </div>
                     </>
                 )}
 
                 {step === "live" && (
                     <>
-                        <AIAssistant customers={[customer]} />
+                        <AIAssistant customers={[customer]} locked />
 
                         <button
                             type="button"
@@ -5256,7 +5259,7 @@ function CallModal({
                             Paste the transcript of this call. AI Call Recap will summarise it and save it.
                         </p>
 
-                        <AIAssistant2 customers={[customer]} user={user} />
+                        <AIAssistant2 customers={[customer]} user={user} locked />
 
                         <button
                             type="button"
@@ -5361,6 +5364,8 @@ function CallModal({
                         {message}
                     </div>
                 )}
+
+                {step !== "done" && <CustomerDetailsCard customer={customer} />}
 
                 {step === "done" && (
                     <button
@@ -6137,8 +6142,8 @@ function IntentVerificationPanel({ user }) {
 // ======================================
 
 
-function AIAssistant({ customers }) {
-    const [customerId, setCustomerId] = useState("");
+function AIAssistant({ customers, locked = false }) {
+    const [customerId, setCustomerId] = useState(locked && customers[0] ? customers[0].id : "");
     const [conversation, setConversation] = useState("");
     const [customerReply, setCustomerReply] = useState("");
     const [dialogue, setDialogue] = useState([]);
@@ -6319,15 +6324,16 @@ return (
             <div className="flex items-center justify-between mb-4">
                 <div>
                     <h3 className="text-lg font-bold text-slate-900">
-                        Customer Selection
+                        {locked ? "Customer" : "Customer Selection"}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1">
-                        Choose a customer to begin the conversation
+                        {locked ? "Customer selected from this call" : "Choose a customer to begin the conversation"}
                     </p>
                 </div>
             </div>
 
             <select
+                hidden={locked}
                 value={customerId}
                 disabled={started || loading}
                 onChange={e => {
@@ -6953,8 +6959,8 @@ function AIHistoryPage() {
 // AI ASSISTANT 2 (copied from first App.jsx)
 // ======================================
 
-function AIAssistant2({ customers, user }) {
-    const [customerId, setCustomerId] = useState("");
+function AIAssistant2({ customers, user, locked = false }) {
+    const [customerId, setCustomerId] = useState(locked && customers[0] ? customers[0].id : "");
     const [conversation, setConversation] = useState("");
     const [answer, setAnswer] = useState("");
     const [loading, setLoading] = useState(false);
@@ -7084,16 +7090,17 @@ setSavedMessage("Conversation saved successfully!");
                                 Customer Details
                             </h3>
                             <p className="text-xs text-slate-500">
-                                Choose a customer to analyze
+                                {locked ? "Customer selected from this call" : "Choose a customer to analyze"}
                             </p>
                         </div>
                     </div>
 
-                    <label className="block text-sm font-semibold text-slate-700 mb-2">
+                    <label hidden={locked} className="block text-sm font-semibold text-slate-700 mb-2">
                         Select Customer
                     </label>
 
                     <select
+                        hidden={locked}
                         required
                         value={customerId}
                         onChange={e => {
@@ -7441,16 +7448,6 @@ function PerformancePanel({ customers, user }) {
         };
     }).sort((a, b) => b.conversions - a.conversions);
 
-    // ----------------------------------
-    // RECENT CALL ACTIVITY
-    // ----------------------------------
-
-    const recentCalls = [...filteredLogs]
-        .sort(
-            (a, b) =>
-                new Date(b.date) - new Date(a.date)
-        )
-        .slice(0, 6);
             // Propensity score of the customer a call log belongs to
     function getPropensity(log) {
         const customer = customers.find(
@@ -8013,104 +8010,6 @@ function PerformancePanel({ customers, user }) {
 
             )}
 
-            {/* RECENT CALL HISTORY */}
-
-            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
-
-                <div className="flex justify-between items-center mb-5">
-                    <div>
-                        <h3 className="text-lg font-bold text-slate-900">
-                            Recent Call Activity
-                        </h3>
-
-                        <p className="text-sm text-slate-500">
-                            Latest recorded customer interactions
-                        </p>
-                    </div>
-
-                    <span className="text-xs bg-blue-50 text-blue-700 px-3 py-2 rounded-full">
-                        {recentCalls.length} records
-                    </span>
-                </div>
-
-                <div className="overflow-x-auto">
-
-                    <table className="w-full text-sm text-left min-w-[600px]">
-
-                        <thead className="bg-slate-50 text-slate-500">
-                            <tr>
-                                <th className="p-3">Customer</th>
-                                <th className="p-3">Outcome</th>
-                                <th className="p-3">Propensity Score</th>
-                                <th className="p-3">Date</th>
-                                <th className="p-3">Notes</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-
-                            {recentCalls.map((log, index) => (
-                                <tr
-                                    key={log.id || index}
-                                    className="border-b"
-                                >
-
-                                    <td className="p-3 font-semibold">
-                                        {log.customerName || "Customer"}
-                                    </td>
-
-                                    <td className="p-3">
-                                        <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                                            log.outcome === "Sale"
-                                                ? "bg-green-100 text-green-700"
-                                                : log.outcome === "Interested"
-                                                ? "bg-blue-100 text-blue-700"
-                                                : log.outcome === "No Answer"
-                                                ? "bg-yellow-100 text-yellow-700"
-                                                : "bg-slate-100 text-slate-700"
-                                        }`}>
-                                            {log.outcome || "Not recorded"}
-                                        </span>
-                                    </td>
-
-                                    <td className="p-3">
-    <span className={`px-3 py-1 rounded-full text-xs font-semibold ${propensityBadge(getPropensity(log))}`}>
-        {getPropensity(log) === null
-            ? "—"
-            : `${getPropensity(log)}%`}
-    </span>
-</td>
-
-<td className="p-3 text-slate-500">
-    {formatDate(log.date)}
-</td>
-
-<td className="p-3">
-    <button
-        onClick={() => setNotesLog(log)}
-        className="brand-gradient px-4 py-2 rounded-lg text-xs font-semibold"
-    >
-        View Notes
-    </button>
-</td>
-</tr>
-))}
-
-                        </tbody>
-
-                    </table>
-
-                    {recentCalls.length === 0 && (
-                        <p className="text-center text-slate-400 py-8">
-                            No calls have been recorded during this period.
-                        </p>
-                    )}
-
-                </div>
-
-            </div>
-
-          
             {/* PASTE THE POPUP HERE */}
                         {/* VIEW NOTES POPUP */}
 
