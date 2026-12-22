@@ -2767,11 +2767,32 @@ function CustomerViewModal({
     underReview,
     viewOnly,
     calls = [],
+    callOpen = false,
+    user,
+    attendCallback,
+    onAttendDone,
+    onRefresh,
+    onCloseCall,
     onClose,
     onCall,
     onSms,
     onEmail
 }) {
+    // Call panel (Yes/No, AI Assist or Transcript) opens under the buttons
+    const belowActions =
+        !viewOnly && callOpen ? (
+            <div className="border-b border-slate-200 bg-slate-50 px-4 py-4">
+                <CallPanel
+                    customer={customer}
+                    user={user}
+                    attendCallback={attendCallback}
+                    onAttendDone={onAttendDone}
+                    onRefresh={onRefresh}
+                    onClose={onCloseCall}
+                />
+            </div>
+        ) : null;
+
     const actions = viewOnly ? null : (
         <div className="grid grid-cols-3 gap-3 bg-white px-4 py-4">
             <button
@@ -2818,7 +2839,11 @@ function CustomerViewModal({
                 className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4"
                 onClick={e => e.stopPropagation()}
             >
-                <CustomerDetailsCard customer={customer} actions={actions} />
+                <CustomerDetailsCard
+                    customer={customer}
+                    actions={actions}
+                    belowActions={belowActions}
+                />
 
                 {viewOnly && (
                     <div className="mb-4 rounded-2xl border border-slate-200 p-4">
@@ -2884,8 +2909,9 @@ function CustomerTable({
     attendCallback,
     onAttendDone
 }) {
-    const [selectedCustomer, setSelectedCustomer] = useState(null);
     const [viewCustomer, setViewCustomer] = useState(null);
+    // Which customer has the call panel open inside View details
+    const [callOpenFor, setCallOpenFor] = useState(null);
     const [smsCustomer, setSmsCustomer] = useState(null);
 
     const [emailCustomer, setEmailCustomer] = useState(null);
@@ -2906,7 +2932,10 @@ function CustomerTable({
                 c => String(c.id) === String(attendCallback.customerId)
             );
 
-            if (target) setSelectedCustomer(target);
+            if (target) {
+                setViewCustomer(target);
+                setCallOpenFor(target.id);
+            }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [attendCallback]);
@@ -2954,13 +2983,6 @@ function CustomerTable({
             `&body=${encodeURIComponent(emailDraft.message)}`;
 
         closeEmail();
-    }
-
-    // From the View details popup: close it and open the call flow.
-    function callFromView() {
-        const target = viewCustomer;
-        setViewCustomer(null);
-        setSelectedCustomer(target);
     }
 
     return (
@@ -3087,8 +3109,17 @@ function CustomerTable({
                     underReview={isUnderManagerReview(viewCustomer.id)}
                     viewOnly={viewOnly}
                     calls={callsOfCustomer(callLogs, viewCustomer.id)}
-                    onClose={() => setViewCustomer(null)}
-                    onCall={callFromView}
+                    callOpen={String(callOpenFor) === String(viewCustomer.id)}
+                    user={user}
+                    attendCallback={attendCallback}
+                    onAttendDone={onAttendDone}
+                    onRefresh={onRefresh}
+                    onCall={() => setCallOpenFor(viewCustomer.id)}
+                    onCloseCall={() => setCallOpenFor(null)}
+                    onClose={() => {
+                        setViewCustomer(null);
+                        setCallOpenFor(null);
+                    }}
                     onSms={() => setSmsCustomer(viewCustomer)}
                     onEmail={() => openEmail(viewCustomer)}
                 />
@@ -3123,19 +3154,6 @@ function CustomerTable({
                         </button>
                     </div>
                 </div>
-            )}
-
-            {/* CALL FLOW (Yes / No, then Live Assist or Call Recap, then result form) */}
-            {selectedCustomer && (
-                <CallModal
-                    key={selectedCustomer.id}
-                    customer={selectedCustomer}
-                    user={user}
-                    attendCallback={attendCallback}
-                    onAttendDone={onAttendDone}
-                    onRefresh={onRefresh}
-                    onClose={() => setSelectedCustomer(null)}
-                />
             )}
 
             {/* EMAIL POPUP (unchanged template) */}
@@ -4575,7 +4593,7 @@ const DETAIL_SECTIONS = [
     }
 ];
 
-function CustomerDetailsCard({ customer, actions = null }) {
+function CustomerDetailsCard({ customer, actions = null, belowActions = null }) {
     const hasValue = v => v !== undefined && v !== null && String(v).trim() !== "";
 
     const valueOf = key =>
@@ -4650,6 +4668,8 @@ function CustomerDetailsCard({ customer, actions = null }) {
             {/* CALL / SMS / EMAIL buttons appear here, under "Why this customer" */}
             {actions}
 
+            {belowActions}
+
             {/* DETAILS */}
             <div className="space-y-4 bg-white p-4">
                 {sections.map(section => (
@@ -4677,7 +4697,7 @@ function CustomerDetailsCard({ customer, actions = null }) {
         </div>
     );
 }
-function CallModal({
+function CallPanel({
     customer,
     user,
     attendCallback,
@@ -5121,7 +5141,7 @@ function CallModal({
     }
 
     return (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+        <div className="relative rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             {reviewNotice && (
                 <div className="relative z-[60]">
                     <CallbackNoticeModal
@@ -5130,7 +5150,7 @@ function CallModal({
                     />
                 </div>
             )}
-            <div className="bg-white rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+            <div>
 
                                 <div className="flex justify-end mb-2">
                     <button
@@ -5175,7 +5195,11 @@ function CallModal({
                 {step === "ask" && (
                     <>
                         <p className="font-medium mb-3">
-                            Did the customer answer?
+                            Did the customer answer this call?
+                        </p>
+
+                        <p className="text-sm text-slate-500 -mt-2 mb-4">
+                            Choose Yes if you spoke with the customer. Choose No Answer if the call was not picked up.
                         </p>
 
                         <div className="grid grid-cols-2 gap-3">
@@ -5208,11 +5232,11 @@ function CallModal({
                                 {step === "mode" && (
                     <>
                         <p className="font-semibold text-slate-900 mb-1">
-                            Would you like AI Assist or Transcript?
+                            How would you like to handle this call?
                         </p>
 
                         <p className="text-sm text-slate-500 mb-4">
-                            AI Assist helps you during the call. Transcript is saved after the call result.
+                            AI Assist: get live help while you talk to the customer. Transcript: paste the call transcript after you save the call result.
                         </p>
 
                         <div className="grid grid-cols-2 gap-3">
@@ -5364,8 +5388,6 @@ function CallModal({
                         {message}
                     </div>
                 )}
-
-                {step !== "done" && <CustomerDetailsCard customer={customer} />}
 
                 {step === "done" && (
                     <button
