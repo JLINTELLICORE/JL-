@@ -4173,6 +4173,8 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
     });
 
     const [editingId, setEditingId] = useState(null);
+    // Follow-up open in the View details popup
+    const [detailId, setDetailId] = useState(null);
     const [newDate, setNewDate] = useState("");
     const [message, setMessage] = useState("");
 
@@ -4297,6 +4299,12 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
         tab === "callback" ? isCallbackRequested(item) : !isCallbackRequested(item)
     );
 
+        const columnStyle = {
+            "Overdue": ["Needs attention", "bg-red-100 text-red-700"],
+            "Due Today": ["Today", "bg-blue-100 text-blue-700"],
+            "Upcoming": ["Future", "bg-green-100 text-green-700"]
+        };
+
         const categories = [
         "Overdue",
         "Due Today",
@@ -4341,28 +4349,35 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                 </div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
                 {categories.map(category => {
                     const categoryItems = myItems.filter(
                         item => getCategory(item) === category
                     );
+                    const [badge, tone] = columnStyle[category];
 
                     return (
                         <div
                             key={category}
-                            className="bg-white rounded-2xl card-shadow flex flex-col max-h-[70vh]"
+                            className="bg-white rounded-2xl card-shadow flex flex-col h-[68vh]"
                         >
                             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-                                <h3 className="text-lg font-bold text-slate-900">
-                                    {category}
-                                </h3>
+                                <div>
+                                    <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${tone}`}>
+                                        {badge}
+                                    </span>
 
-                                <span className="text-sm font-semibold text-slate-500">
+                                    <h3 className="text-base font-bold text-slate-900 mt-2">
+                                        {category}
+                                    </h3>
+                                </div>
+
+                                <span className="text-3xl font-bold text-slate-900">
                                     {categoryItems.length}
                                 </span>
                             </div>
 
-                            <div className="p-4 space-y-4 overflow-y-auto">
+                            <div className="p-3 space-y-3 overflow-y-auto flex-1">
                                 {categoryItems.length === 0 && (
                                     <p className="text-center text-sm text-slate-400 py-6">
                                         No follow-ups here
@@ -4370,6 +4385,70 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                                 )}
 
                                 {categoryItems.map(item => (
+                                    <div
+                                        key={item.id}
+                                        className="rounded-xl border border-slate-200 bg-white p-3 hover:shadow-sm transition-shadow"
+                                    >
+                                        <p className="font-semibold text-slate-900 truncate">
+                                            {item.customerName || "Customer"}
+                                        </p>
+
+                                        <p className="text-xs text-slate-500 mt-1 truncate">
+                                            {item.reason || "Customer follow-up"}
+                                        </p>
+
+                                        <div className="mt-3 flex items-center justify-between gap-2">
+                                            <span className="text-xs text-slate-500">
+                                                {new Date(item.dueAt).toLocaleString(undefined, {
+                                                    day: "numeric",
+                                                    month: "short",
+                                                    hour: "numeric",
+                                                    minute: "2-digit"
+                                                })}
+                                            </span>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => setDetailId(item.id)}
+                                                className="brand-gradient text-white px-3 py-1.5 rounded-lg text-xs font-semibold hover:opacity-90"
+                                            >
+                                                View details
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    );
+                })}
+            </div>
+
+            {detailId && myItems.some(item => item.id === detailId) && (
+                <div
+                    className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+                    onClick={() => setDetailId(null)}
+                >
+                    <div
+                        className="bg-white rounded-2xl w-full max-w-xl max-h-[85vh] overflow-y-auto p-5 shadow-xl"
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between mb-4">
+                            <h3 className="text-lg font-bold text-slate-900">
+                                Follow-up details
+                            </h3>
+
+                            <button
+                                type="button"
+                                onClick={() => setDetailId(null)}
+                                className="text-slate-400 hover:text-slate-600 text-xl leading-none"
+                                aria-label="Close"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {myItems.filter(item => item.id === detailId).map(item => (
+
                                     <div
                                         key={item.id}
                                         className="border rounded-xl p-4"
@@ -4469,12 +4548,10 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                                             </div>
                                         )}
                                     </div>
-                                ))}
-                            </div>
-                        </div>
-                    );
-                })}
-            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             {myItems.length === 0 && (
                 <div className="bg-white rounded-2xl p-8 text-center text-slate-500 card-shadow">
