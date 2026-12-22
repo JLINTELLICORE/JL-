@@ -92,6 +92,7 @@ function normalizeRow(raw) {
         for (const alt of list) {
             if (row[alt] !== undefined && clean(row[alt]) !== "") {
                 row[canonical] = row[alt];
+                delete row[alt]; // keep one cleaned copy, not a second raw one
                 break;
             }
         }
@@ -99,34 +100,173 @@ function normalizeRow(raw) {
     return row;
 }
 
+// ---------------------------------------------------------------
+// PREPROCESSING
+// Every cleaner returns { value, state, why }.
+// state: ok (untouched) | fixed (cleaned) | removed (unusable, left blank)
+// `why` is the sentence shown when the manager hovers the value.
+// ---------------------------------------------------------------
+const PLACEHOLDERS = new Set(["n/a", "#n/a", "null", "undefined", "nil", "nan", "-", "--", "—"]);
+const MULTIPLIER = { k: 1e3, l: 1e5, lac: 1e5, lacs: 1e5, lakh: 1e5, lakhs: 1e5, cr: 1e7, crore: 1e7, crores: 1e7 };
+const FULL_NAME = { k: "thousand", l: "lakh", lac: "lakh", lacs: "lakh", lakh: "lakh", lakhs: "lakh", cr: "crore", crore: "crore", crores: "crore" };
+
+// Invisible characters, non-breaking spaces and the leading ' Excel uses to force text
+const tidy = (v) =>
+    String(v ?? "")
+        .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
+        .replace(/[\u00A0\u202F]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/^'(?=\S)/, "");
+
+const joinParts = (parts) =>
+    parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+
 function coerce(type, raw) {
-    const s = clean(raw);
-    if (s === "") return { value: "", state: "empty" };
-    let t = s.replace(/[₹,\s]/g, "").replace(/^(rs\.?|inr)/i, "");
-    if (type === "percent") t = t.replace(/%$/, "");
-    const n = Number(t);
-    if (t === "" || !Number.isFinite(n) || n < 0) return { value: "", state: "invalid" };
-    if (type === "percent" && n > 100) return { value: "", state: "invalid" };
-    if (type === "age" && n > 120) return { value: "", state: "invalid" };
-    if (type === "credit" && n > 900) return { value: "", state: "invalid" };
+    const s = tidy(raw);
+    if (s === "") return { value: "", state: "ok" };
+    if (PLACEHOLDERS.has(s.toLowerCase())) return { value: "", state: "removed", why: "Placeholder text, left blank" };
+
+    const removed = [];
+    let extra = "";
+    let t = s.toLowerCase();
+    const strip = (pattern, label) => {
+        const next = t.replace(pattern, "");
+        if (next !== t) {
+            t = next;
+            if (label && !removed.includes(label)) removed.push(label);
+        }
+    };
+
+    if (type === "money") {
+        // "â‚¹" and a leading "?" are what ₹ turns into when Excel saves a CSV without UTF-8
+        strip(/₹|â‚¹|^[?\uFFFD]\s*(?=\d)/g, "currency symbol");
+        strip(/^\s*(rs\.?|inr)|(rs\.?|inr)\s*$/g, "currency symbol");
+        strip(/\s*(\/\s*|per\s*)(month|mo)\.?$|\s*p\.?m\.?$/, "“per month”");
+        strip(/\/-\s*$/, "“/-”");
+    }
+    strip(/,/g, "commas");
+    if (type === "percent") strip(/\s*%$/, "% sign");
+    strip(/\s/g, "spaces");
+
+    let factor = 1;
+    if (type === "money") {
+        const m = t.match(/^(\d*\.?\d+)(k|lakhs?|lacs?|l|crores?|cr)$/);
+        if (m) {
+            t = m[1];
+            factor = MULTIPLIER[m[2]];
+            extra = `Converted ${FULL_NAME[m[2]]} to a full number`;
+        }
+    }
+
+    const n = t === "" ? NaN : Math.round(Number(t) * factor * 1e6) / 1e6;
+    if (!Number.isFinite(n) || n < 0) return { value: "", state: "removed", why: "Not a valid number, left blank" };
+    const max = { percent: 100, age: 120, credit: 900 }[type];
+    if (max !== undefined && n > max) return { value: "", state: "removed", why: `More than ${max}, left blank` };
+
     const isInt = type === "int" || type === "age" || type === "credit";
-    if (isInt && !Number.isInteger(n)) return { value: Math.round(n), state: "fixed" };
-    return { value: n, state: String(n) === s ? "ok" : "fixed" };
+    const value = isInt ? Math.round(n) : n;
+    if (String(value) === String(raw ?? "")) return { value, state: "ok" };
+
+    const why = [
+        removed.length ? `Removed ${joinParts(removed)}` : "",
+        extra,
+        value !== n ? "Rounded to a whole number" : ""
+    ].filter(Boolean).join(". ");
+    return { value, state: "fixed", why: why || "Tidied the number format" };
 }
 
-// notes: "rowIndex|column" -> { kind: "fixed" | "removed", from, to }
+function cleanPhone(raw) {
+    const s = tidy(raw);
+    if (s === "") return { value: "", state: "ok" };
+    if (PLACEHOLDERS.has(s.toLowerCase())) return { value: "", state: "removed", why: "Placeholder text, left blank" };
+
+    // Excel sometimes shortens long numbers to 9.35686E+09. Recover it only if no digit was lost.
+    if (/^\d(\.\d+)?e\+?\d+$/i.test(s)) {
+        const mantissa = s.toLowerCase().split("e")[0].replace(/\D/g, "");
+        return mantissa.length >= 10
+            ? { value: String(Number(s)), state: "fixed", why: "Restored from Excel’s short number format" }
+            : { value: "", state: "removed", why: "Excel shortened this number and lost digits. Type the full number" };
+    }
+
+    const noDecimal = s.replace(/\.0$/, "");
+    if (/[a-z/;,]/i.test(noDecimal)) return { value: s, state: s === String(raw) ? "ok" : "fixed", why: "Removed extra spaces" };
+
+    const plus = noDecimal.startsWith("+");
+    let digits = noDecimal.replace(/\D/g, "");
+    const parts = [];
+    if (/[\s\-().]/.test(noDecimal)) parts.push("spaces/dashes");
+
+    let local = null;
+    if (/^0091\d{10}$/.test(digits)) local = digits.slice(4);
+    else if (/^091\d{10}$/.test(digits)) local = digits.slice(3);
+    else if (/^91\d{10}$/.test(digits) && (plus || /^91[6-9]/.test(digits))) local = digits.slice(2);
+    if (local) {
+        digits = local;
+        parts.push("country code +91");
+    } else if (/^0\d{10}$/.test(digits)) {
+        digits = digits.slice(1);
+        parts.push("leading 0");
+    }
+
+    const value = plus && !local ? `+${digits}` : digits;
+    if (value === String(raw)) return { value, state: "ok" };
+    return { value, state: "fixed", why: parts.length ? `Removed ${joinParts(parts)}` : "Tidied the phone number" };
+}
+
+function cleanEmail(raw) {
+    const s = tidy(raw);
+    if (s === "") return { value: "", state: "ok" };
+    if (PLACEHOLDERS.has(s.toLowerCase())) return { value: "", state: "removed", why: "Placeholder text, left blank" };
+    const value = s.replace(/^mailto:/i, "").replace(/\s/g, "").replace(/[,;.]+$/, "").toLowerCase();
+    if (value === String(raw)) return { value, state: "ok" };
+    const caseOnly = value === String(raw).toLowerCase();
+    return { value, state: "fixed", why: caseOnly ? "Changed to lowercase" : "Removed spaces and extra characters" };
+}
+
+function cleanText(raw, column) {
+    const original = String(raw ?? "");
+    let value = tidy(original);
+    if (value === "") return { value: "", state: "ok" };
+    if (column !== "customer_id" && PLACEHOLDERS.has(value.toLowerCase())) {
+        return { value: "", state: "removed", why: "Placeholder text, left blank" };
+    }
+    const parts = value !== original ? ["Removed extra spaces or hidden characters"] : [];
+    const oneCase = value === value.toUpperCase() || value === value.toLowerCase();
+    if ((column === "name" || column === "city") && value.length > 3 && oneCase) {
+        const cased = value.toLowerCase().replace(/(^|[\s.\-'(])(\p{L})/gu, (_, gap, letter) => gap + letter.toUpperCase());
+        if (cased !== value) {
+            value = cased;
+            parts.push("Corrected capital letters");
+        }
+    }
+    return parts.length ? { value, state: "fixed", why: parts.join(". ") } : { value, state: "ok" };
+}
+
+// Cleans one row. notes: column -> { kind: "fixed" | "removed", from, to, why }
+export function preprocessRow(row) {
+    const out = { ...row };
+    const notes = {};
+    EXPECTED_COLS.forEach((col) => {
+        if (out[col] === undefined || out[col] === null) return;
+        const raw = out[col];
+        const res = COLUMN_TYPES[col] ? coerce(COLUMN_TYPES[col], raw)
+            : col === "phone" ? cleanPhone(raw)
+            : col === "email" ? cleanEmail(raw)
+            : cleanText(raw, col);
+        out[col] = res.value;
+        if (res.state !== "ok") notes[col] = { kind: res.state, from: String(raw), to: res.value, why: res.why };
+    });
+    return { row: out, notes };
+}
+
+// notes: "rowIndex|column" -> { kind, from, to, why }
 function cleanRows(rows) {
     const notes = {};
-    const out = rows.map((row, i) => {
-        const r = { ...row };
-        Object.entries(COLUMN_TYPES).forEach(([col, type]) => {
-            if (r[col] === undefined) return;
-            const res = coerce(type, r[col]);
-            if (res.state === "fixed") notes[`${i}|${col}`] = { kind: "fixed", from: String(r[col]), to: res.value };
-            if (res.state === "invalid") notes[`${i}|${col}`] = { kind: "removed", from: String(r[col]) };
-            if (res.state !== "ok") r[col] = res.value;
-        });
-        return r;
+    const out = rows.map((raw, i) => {
+        const res = preprocessRow(raw);
+        Object.entries(res.notes).forEach(([col, note]) => { notes[`${i}|${col}`] = note; });
+        return res.row;
     });
     return { rows: out, notes };
 }

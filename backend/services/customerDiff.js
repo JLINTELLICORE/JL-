@@ -274,6 +274,7 @@ function classifyRows(rows, existingList) {
         const keys = [cid && "id:" + cid, em && "em:" + em, "ph:" + ph].filter(Boolean);
         const firstSeen = keys.map((k) => seen.get(k)).find((v) => v !== undefined);
         if (firstSeen !== undefined) {
+            const keyField = { id: "customer_id", em: "email", ph: "phone" };
             const prev = seenFields.get(firstSeen);
             const sameId = cid && clean(prev.customer_id).toLowerCase() === cid;
             const differs = sameId && compareFields({ details: prev }, fields).diffs.length > 0;
@@ -285,6 +286,7 @@ function classifyRows(rows, existingList) {
                         ? `Customer ID appears again in row ${firstSeen} with different information`
                         : `Repeated inside this file (same as row ${firstSeen})`
                 ],
+                conflictFields: keys.filter((k) => seen.has(k)).map((k) => keyField[k.slice(0, 2)]),
                 display: display(fields),
                 customerId: fields.customer_id || ""
             };
@@ -306,13 +308,21 @@ function classifyRows(rows, existingList) {
             matchedOn = emHit ? "Email" : "Phone";
         } else if (cid && (emHit || phHit)) {
             const other = emHit || phHit;
+            // Name every clash at once. Reporting only the email made a row look unresolved
+            // after the email was fixed, because the phone number still clashed.
+            const who = (c) => `${c.name} (${c.id})`;
+            const clash =
+                emHit && phHit
+                    ? emHit.id === phHit.id
+                        ? `the email and phone number already belong to ${who(emHit)}. Fix the Customer ID, or change both the email and the phone number.`
+                        : `the email already belongs to ${who(emHit)} and the phone number to ${who(phHit)}. Change both.`
+                    : `the ${emHit ? "email" : "phone number"} already belongs to ${who(other)}. Fix the Customer ID or the ${emHit ? "email" : "phone number"}.`;
             return {
                 ...base,
                 status: "conflict",
                 customerId: fields.customer_id,
-                reasons: [
-                    `Customer ID is new, but the ${emHit ? "email" : "phone number"} already belongs to ${other.name} (${other.id}). Fix the Customer ID or the contact details.`
-                ],
+                reasons: [`Customer ID is new, but ${clash}`],
+                conflictFields: ["customer_id", emHit && "email", phHit && "phone"].filter(Boolean),
                 display: display(fields),
                 existing: { id: other.id, name: other.name }
             };
@@ -325,6 +335,7 @@ function classifyRows(rows, existingList) {
         const { diffs, blanks } = compareFields(match, fields);
 
         // a changed email / phone must not collide with a different customer
+        const collisions = [];
         for (const d of diffs) {
             const hit =
                 d.field === "email"
@@ -332,18 +343,20 @@ function classifyRows(rows, existingList) {
                     : d.field === "phone"
                       ? idx.byPhone.get(norm("phone", d.newValue))
                       : null;
-            if (hit && hit.id !== match.id) {
-                return {
-                    ...base,
-                    status: "conflict",
-                    customerId: match.id,
-                    matchedOn,
-                    reasons: [`New ${d.label.toLowerCase()} already belongs to ${hit.name} (${hit.id})`],
-                    display: display(fields, match.id),
-                    existing: { id: match.id, name: match.name },
-                    diffs
-                };
-            }
+            if (hit && hit.id !== match.id) collisions.push({ d, hit });
+        }
+        if (collisions.length) {
+            return {
+                ...base,
+                status: "conflict",
+                customerId: match.id,
+                matchedOn,
+                reasons: [collisions.map(({ d, hit }) => `New ${d.label.toLowerCase()} already belongs to ${hit.name} (${hit.id})`).join(". ")],
+                conflictFields: collisions.map(({ d }) => d.field),
+                display: display(fields, match.id),
+                existing: { id: match.id, name: match.name },
+                diffs
+            };
         }
 
         const result = {

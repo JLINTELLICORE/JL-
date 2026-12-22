@@ -3,16 +3,32 @@ import { createPortal } from "react-dom";
 import {
     UploadCloud, FileSpreadsheet, Check, X, AlertTriangle, XCircle, Users, UserPlus, UserCheck,
     RefreshCw, Equal, SkipForward, Pencil, Search, ChevronUp, ChevronDown, ChevronLeft, ChevronRight,
-    ArrowRight, Download, Info, Loader2, ShieldAlert, Copy, History, Layers, Eye
+    ArrowRight, Download, Loader2, ShieldAlert, Copy, History, Layers, Eye, Sparkles, CheckCircle2, MinusCircle
 } from "lucide-react";
 import API from "../../api";
 import { flushSync, refreshFromDatabase } from "../../dataSync";
 import UploadBatchViewer from "./UploadBatchViewer";
-import { parseUploadFile, formatBytes, canonicalOf, EXPECTED_COLS, REQUIRED_COLS } from "./parseUpload";
+import { parseUploadFile, preprocessRow, formatBytes, canonicalOf, EXPECTED_COLS, REQUIRED_COLS } from "./parseUpload";
 
 // ------------------------------------------------------------------ helpers
-const STEPS = ["File Selected", "File Validation", "Duplicate Detection", "Review Changes", "Upload Completed"];
+const STEPS = ["File Selected", "File Validation", "Duplicate Detection", "Review Changes", "Customer Score", "Upload Completed"];
 const PAGE_SIZE = 10;
+const MAX_LISTED = 200;          // rows listed in the green result panel (the table always has all of them)
+const SCORE_STEP_MS = 900;       // "Customer Score" is a visual step only, nothing is calculated here
+
+const PROBLEM_STATUSES = ["conflict", "duplicate", "failed"];
+const RESOLVED_TEXT = {
+    new: "Will be added as a new customer",
+    changed: "Matches an existing customer. Choose what to do above",
+    unchanged: "Matches an existing customer, nothing to change"
+};
+const COLUMN_LABELS = {
+    customer_id: "Customer ID", name: "Name", email: "Email", phone: "Phone", city: "Location", age: "Age",
+    employment_type: "Occupation", monthly_income: "Salary", credit_score: "Credit score", existing_products: "Existing products",
+    product_interest: "Product interest", requested_amount: "Requested amount", website_visits: "Website visits",
+    website_time_seconds: "Website time (s)", days_since_last_contact: "Days since last contact", interest: "Interest",
+    preferred_time: "Preferred time", lead_status: "Lead status", propensity_score_demo: "Propensity", propensity_tier_demo: "Propensity tier"
+};
 
 const STATUS_META = {
     new:       { label: "New",         cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
@@ -52,7 +68,7 @@ const apiError = (e, fallback) => e?.response?.data?.message || e?.message || fa
 // ------------------------------------------------------------------ stepper
 function Stepper({ states }) {
     return (
-        <ol className="flex items-start w-full" aria-label="Upload progress">
+        <ol className="flex items-start w-full min-w-[34rem]" aria-label="Upload progress">
             {STEPS.map((label, i) => {
                 const st = states[i]; // pending | active | done | failed
                 const last = i === STEPS.length - 1;
@@ -90,16 +106,59 @@ function Stepper({ states }) {
     );
 }
 
-// ------------------------------------------------------------------ hover popover (real history)
-function ChangeTip({ anchor, entries }) {
+// ------------------------------------------------------------------ hover popover
+function Popover({ anchor, width = 288, children }) {
     if (!anchor) return null;
     const r = anchor.getBoundingClientRect();
-    const width = 288;
     const left = Math.min(Math.max(8, r.left + r.width / 2 - width / 2), window.innerWidth - width - 8);
-    const above = r.top > 190;
+    const above = r.top > window.innerHeight / 2;
     const style = { left, width, ...(above ? { bottom: window.innerHeight - r.top + 8 } : { top: r.bottom + 8 }) };
     return createPortal(
-        <div style={style} className="fixed z-[90] rounded-xl bg-slate-900 text-white shadow-2xl p-3 text-xs cb-pop pointer-events-none">
+        <div role="tooltip" style={style} className="fixed z-[90] rounded-xl bg-slate-900 text-white shadow-2xl p-3 text-xs text-left font-sans cb-pop pointer-events-none">
+            {children}
+        </div>,
+        document.body
+    );
+}
+
+// Shows `tip` while the mouse is over (or keyboard focus is on) the children
+function Hover({ tip, className = "", width, label, children }) {
+    const [anchor, setAnchor] = useState(null);
+    return (
+        <span
+            tabIndex={0}
+            aria-label={label}
+            onMouseEnter={(e) => setAnchor(e.currentTarget)}
+            onMouseLeave={() => setAnchor(null)}
+            onFocus={(e) => setAnchor(e.currentTarget)}
+            onBlur={() => setAnchor(null)}
+            className={`cursor-help ${className}`}
+        >
+            {children}
+            <Popover anchor={anchor} width={width}>{tip}</Popover>
+        </span>
+    );
+}
+
+// What preprocessing did to one value
+function CleanedNote({ note, label }) {
+    return (
+        <div>
+            {label && <p className="font-semibold text-sm">{label}</p>}
+            <p className="mt-0.5 text-slate-300 break-words">In your file: <span className="text-rose-300 font-medium">{note.from}</span></p>
+            <p className="text-slate-300 break-words">Cleaned to: <span className="text-emerald-300 font-medium">{note.to === "" ? "(blank)" : String(note.to)}</span></p>
+            <p className="mt-1 text-[11px] text-slate-400">{note.why}</p>
+        </div>
+    );
+}
+
+const CleanedTitle = ({ children = "Cleaned automatically" }) => (
+    <div className="flex items-center gap-1.5 font-bold text-sky-300 mb-2"><Sparkles size={12} /> {children}</div>
+);
+
+function ChangeHistory({ entries }) {
+    return (
+        <>
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-blue-300 mb-2">
                 <History size={12} /> Change history
             </div>
@@ -116,33 +175,171 @@ function ChangeTip({ anchor, entries }) {
                     </div>
                 ))}
             </div>
-        </div>,
-        document.body
+        </>
     );
 }
 
-function Cell({ value, field, history, pending }) {
-    const [anchor, setAnchor] = useState(null);
-    const ref = useRef(null);
+function Cell({ value, field, history, pending, notes }) {
     const entries = [...(pending || []), ...(history || [])].filter((h) => h.field === field);
-    const changed = entries.length > 0;
+    const note = notes?.[field];
     const text = fmtValue(field, value);
-    if (!changed) return <span className={text === "—" ? "text-slate-300" : ""}>{text}</span>;
+    if (!entries.length && !note) return <span className={text === "—" ? "text-slate-300" : ""}>{text}</span>;
+
+    const look = pending?.some((p) => p.field === field)
+        ? "rounded-md px-1.5 py-0.5 border-b-2 border-dashed bg-amber-100 border-amber-400 text-amber-900"
+        : entries.length
+        ? "rounded-md px-1.5 py-0.5 border-b-2 border-dashed bg-blue-50 border-blue-400 text-blue-900"
+        : note.kind === "removed"
+        ? "border-b-2 border-dotted border-rose-400"
+        : "border-b-2 border-dotted border-sky-400";
     return (
-        <span
-            ref={ref}
-            onMouseEnter={() => setAnchor(ref.current)}
-            onMouseLeave={() => setAnchor(null)}
-            className={`cursor-help rounded-md px-1.5 py-0.5 border-b-2 border-dashed transition-colors ${
-                pending?.some((p) => p.field === field)
-                    ? "bg-amber-100 border-amber-400 text-amber-900"
-                    : "bg-blue-50 border-blue-400 text-blue-900"}`}
+        <Hover
+            className={look}
+            tip={
+                <div className="space-y-3">
+                    {entries.length > 0 && <div><ChangeHistory entries={entries} /></div>}
+                    {note && <div><CleanedTitle /><CleanedNote note={note} /></div>}
+                </div>
+            }
         >
             {text}
-            <ChangeTip anchor={anchor} entries={entries} />
-        </span>
+        </Hover>
     );
 }
+
+// Small marker next to the Customer ID: hover to see every value cleaned in that row,
+// including columns this table does not show (age, credit score, requested amount...)
+function RowCleaned({ notes }) {
+    const list = Object.entries(notes);
+    if (!list.length) return null;
+    return (
+        <Hover
+            width={460}
+            label={`${list.length} value(s) cleaned in this row`}
+            className="mt-1 flex w-fit items-center gap-1 rounded-full bg-sky-50 px-1.5 py-0.5 font-sans text-[11px] font-semibold text-sky-700"
+            tip={
+                <>
+                    <CleanedTitle>{list.length} value{list.length === 1 ? "" : "s"} cleaned in this row</CleanedTitle>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
+                        {list.slice(0, 6).map(([col, note]) => <CleanedNote key={col} note={note} label={COLUMN_LABELS[col] || col} />)}
+                        {list.length > 6 && <p className="col-span-2 text-slate-400">and {list.length - 6} more: {list.slice(6).map(([col]) => COLUMN_LABELS[col] || col).join(", ")}</p>}
+                    </div>
+                </>
+            }
+        >
+            <Sparkles size={11} /> {list.length}
+        </Hover>
+    );
+}
+
+// "N values cleaned" for the whole file: hover to see what was done and how often
+function PreprocessingChip({ parsed }) {
+    const notes = Object.values(parsed?.notes || {});
+    const fixes = parsed?.headerFixes || [];
+    if (!notes.length && !fixes.length) return null;
+    const byReason = {};
+    notes.forEach((n) => { byReason[n.why] = (byReason[n.why] || 0) + 1; });
+    const reasons = Object.entries(byReason).sort((a, b) => b[1] - a[1]);
+    return (
+        <Hover
+            width={340}
+            className="inline-flex items-center gap-1.5 text-xs rounded-full bg-sky-50 text-sky-700 px-3 py-1"
+            tip={
+                <>
+                    <CleanedTitle>Preprocessing done on this file</CleanedTitle>
+                    <ul className="space-y-1 text-slate-300">
+                        {reasons.slice(0, 10).map(([why, count]) => (
+                            <li key={why} className="flex justify-between gap-3"><span>{why}</span><b className="text-white tabular-nums">{count}</b></li>
+                        ))}
+                        {reasons.length > 10 && <li>and {reasons.length - 10} other kinds of fix</li>}
+                    </ul>
+                    {fixes.length > 0 && (
+                        <p className="mt-2 text-slate-300">Column names matched: {fixes.slice(0, 6).map((f) => `${f.from} → ${f.to}`).join(", ")}{fixes.length > 6 ? "…" : ""}</p>
+                    )}
+                </>
+            }
+        >
+            <Sparkles size={13} /> {notes.length} value{notes.length === 1 ? "" : "s"} cleaned{fixes.length > 0 ? `, ${fixes.length} column name${fixes.length === 1 ? "" : "s"} matched` : ""}
+        </Hover>
+    );
+}
+
+// File name with a pencil. The extension stays fixed, so the renamed file still says what it is.
+function FileName({ name, original, canRename, onRename }) {
+    const [draft, setDraft] = useState(null); // null = not editing
+    const dot = name.lastIndexOf(".");
+    const base = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : "";
+    const cleaned = (draft ?? "").replace(/[\\/:*?"<>|]/g, "").trim();
+
+    const save = () => {
+        if (!cleaned) return;
+        onRename(cleaned + ext);
+        setDraft(null);
+    };
+
+    if (canRename && draft !== null) {
+        return (
+            <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 items-center rounded-lg border border-blue-300 bg-white focus-within:ring-2 focus-within:ring-blue-200">
+                    <input
+                        autoFocus
+                        aria-label="File name"
+                        value={draft}
+                        maxLength={120}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setDraft(null); }}
+                        className="w-64 max-w-full rounded-lg bg-transparent px-3 py-1.5 text-sm font-semibold text-slate-900 outline-none"
+                    />
+                    <span className="pr-3 text-sm text-slate-400">{ext}</span>
+                </div>
+                <button type="button" onClick={save} disabled={!cleaned} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Save name</button>
+                <button type="button" onClick={() => setDraft(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">Cancel</button>
+            </div>
+        );
+    }
+
+    return (
+        <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
+                <p className="font-semibold text-slate-900 truncate" title={name}>{name}</p>
+                {canRename && (
+                    <button type="button" onClick={() => setDraft(base)} className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-50">
+                        <Pencil size={12} /> Rename
+                    </button>
+                )}
+            </div>
+            {original !== name && <p className="text-xs text-slate-400 truncate">Original file: {original}</p>}
+        </div>
+    );
+}
+
+// One line of the green "what happened to each row" list
+function ResultLine({ tone = "ok", rec, children }) {
+    const Icon = tone === "ok" ? CheckCircle2 : tone === "none" ? MinusCircle : AlertTriangle;
+    const color = tone === "ok" ? "text-emerald-600" : tone === "none" ? "text-slate-400" : "text-amber-600";
+    return (
+        <li className="flex items-start gap-2.5 py-1.5 text-sm">
+            <Icon size={18} className={`mt-0.5 shrink-0 ${color}`} />
+            <span className="min-w-0 text-slate-700">
+                <b className="text-slate-900">{rec.d.name || "No name"}</b>
+                <span className="text-slate-500"> ({rec.d.customerId || `row ${rec.rowNo}`})</span>{" "}
+                {children}
+            </span>
+        </li>
+    );
+}
+
+const FieldChanges = ({ diffs }) => (
+    <>
+        {diffs.map((x, i) => (
+            <span key={x.field}>
+                {i > 0 && ", "}
+                {x.label} <span className="text-slate-500">{x.oldValue === null || x.oldValue === "" ? "(blank)" : fmtValue(x.field, x.oldValue)}</span> → <b className="text-emerald-700">{fmtValue(x.field, x.newValue)}</b>
+            </span>
+        ))}
+    </>
+);
 
 // ------------------------------------------------------------------ small pieces
 function StatusBadge({ status }) {
@@ -232,7 +429,7 @@ function validateEdit(v) {
     return e;
 }
 
-function EditModal({ initial, title, busy, serverError, allowId, onSave, onCancel }) {
+function EditModal({ initial, title, busy, serverError, allowId, notice, problemFields = [], onSave, onCancel }) {
     const fieldList = allowId ? [["customer_id", "Customer ID", "text"], ...EDIT_FIELDS] : EDIT_FIELDS;
     const [vals, setVals] = useState(initial);
     const [touched, setTouched] = useState(false);
@@ -248,15 +445,22 @@ function EditModal({ initial, title, busy, serverError, allowId, onSave, onCance
                     </div>
                     <button onClick={onCancel} className="text-slate-400 hover:text-slate-700" aria-label="Close"><X size={20} /></button>
                 </div>
+                {notice && (
+                    <p className="mx-6 mt-4 flex items-start gap-2 rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800">
+                        <AlertTriangle size={16} className="mt-0.5 shrink-0" /> {notice}
+                    </p>
+                )}
                 <div className="p-6 overflow-y-auto grid gap-4 sm:grid-cols-2">
                     {fieldList.map(([f, label, type]) => {
                         const isMod = String(vals[f] ?? "") !== String(initial[f] ?? "");
                         const err = touched && errors[f];
+                        const clashes = !isMod && problemFields.includes(f);
                         return (
                             <label key={f} className="block text-sm">
                                 <span className="font-medium text-slate-700 flex items-center gap-2">
                                     {label}
                                     {isMod && <span className="text-[10px] font-bold uppercase rounded bg-amber-100 text-amber-700 px-1.5 py-0.5">modified</span>}
+                                    {clashes && <span className="text-[11px] font-semibold rounded bg-orange-100 text-orange-700 px-1.5 py-0.5">in conflict</span>}
                                 </span>
                                 <input
                                     type={type === "number" ? "text" : type}
@@ -264,7 +468,7 @@ function EditModal({ initial, title, busy, serverError, allowId, onSave, onCance
                                     value={vals[f] ?? ""}
                                     onChange={(e) => setVals((s) => ({ ...s, [f]: e.target.value }))}
                                     className={`mt-1 w-full rounded-lg border px-3 py-2 outline-none transition-shadow focus:ring-2 ${
-                                        err ? "border-rose-400 focus:ring-rose-200" : isMod ? "border-amber-300 bg-amber-50/50 focus:ring-amber-200" : "border-slate-300 focus:ring-blue-200"}`}
+                                        err ? "border-rose-400 focus:ring-rose-200" : isMod ? "border-amber-300 bg-amber-50/50 focus:ring-amber-200" : clashes ? "border-orange-400 bg-orange-50/50 focus:ring-orange-200" : "border-slate-300 focus:ring-blue-200"}`}
                                 />
                                 {err && <span className="text-xs text-rose-600">{errors[f]}</span>}
                             </label>
@@ -307,6 +511,8 @@ export default function CustomerUploadCenter({ onRefresh }) {
     const [drag, setDrag] = useState(false);
     const [uploads, setUploads] = useState([]);
     const [reanalysing, setReanalysing] = useState(false);
+    const [resolved, setResolved] = useState({});         // rowNo -> true when an edit fixed a conflict / repeat / invalid row
+    const [scoreShown, setScoreShown] = useState(false);  // visual "Customer Score" step only
 
     // table state
     const [q, setQ] = useState("");
@@ -316,9 +522,10 @@ export default function CustomerUploadCenter({ onRefresh }) {
     const [editing, setEditing] = useState(null);         // { rec, initial }
     const [editBusy, setEditBusy] = useState(false);
     const [editErr, setEditErr] = useState("");
-    const [toast, setToast] = useState("");
+    const [toast, setToast] = useState(null);             // { text, warn }
     const [viewBatch, setViewBatch] = useState(null);     // upload id whose data is open in the viewer
     const inputRef = useRef(null);
+    const resultRef = useRef(null);
 
     const loadUploads = useCallback(async () => {
         try {
@@ -327,26 +534,28 @@ export default function CustomerUploadCenter({ onRefresh }) {
         } catch { /* history is optional */ }
     }, []);
     useEffect(() => { loadUploads(); }, [loadUploads]);
-    useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3500); return () => clearTimeout(t); }, [toast]);
+    useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.warn ? 7000 : 3500); return () => clearTimeout(t); }, [toast]);
+
+    // Bring the green result into view as soon as the upload is saved
+    useEffect(() => { if (phase === "done") resultRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }, [phase]);
 
     // --- stepper state is derived from the REAL phase
     const stepStates = useMemo(() => {
-        const s = ["pending", "pending", "pending", "pending", "pending"];
-        const doneUpTo = { idle: -1, validating: 0, detecting: 1, review: 2, committing: 3, done: 4, failed: -1 }[phase];
+        const s = STEPS.map(() => "pending");
+        const doneUpTo = { idle: -1, validating: 0, detecting: 1, review: 2, committing: scoreShown ? 4 : 3, done: 5, failed: -1 }[phase];
         for (let i = 0; i <= doneUpTo; i++) s[i] = "done";
-        const active = { validating: 1, detecting: 2, review: 3, committing: 4 }[phase];
+        const active = { validating: 1, detecting: 2, review: 3, committing: scoreShown ? 5 : 4 }[phase];
         if (active !== undefined) s[active] = "active";
-        if (phase === "done") s[4] = "done";
         if (phase === "failed" && failedAt !== null) {
             for (let i = 0; i < failedAt; i++) s[i] = "done";
             s[failedAt] = "failed";
         }
         return s;
-    }, [phase, failedAt]);
+    }, [phase, failedAt, scoreShown]);
 
     function reset() {
         setPhase("idle"); setFailedAt(null); setFile(null); setParsed(null); setProblem(null); setApiProblem("");
-        setAnalysis(null); setDecisions({}); setSummary(null); setStored({}); setHistory({});
+        setAnalysis(null); setDecisions({}); setSummary(null); setStored({}); setHistory({}); setResolved({}); setScoreShown(false);
         setQ(""); setStatusFilter("all"); setPage(0);
         if (inputRef.current) inputRef.current.value = "";
     }
@@ -359,7 +568,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
     async function handleFile(f) {
         if (!f || phase === "validating" || phase === "detecting" || phase === "committing") return;
         reset();
-        setFile({ name: f.name, size: f.size });
+        setFile({ name: f.name, original: f.name, size: f.size });
         setPhase("validating");
 
         const result = await parseUploadFile(f);
@@ -394,6 +603,8 @@ export default function CustomerUploadCenter({ onRefresh }) {
     async function commit() {
         setPhase("committing");
         setApiProblem("");
+        setScoreShown(false);
+        const scoreTimer = setTimeout(() => setScoreShown(true), SCORE_STEP_MS);
         try {
             const res = await API.post("/customer-upload/commit", { rows: parsed.rows, fileName: file.name, decisions });
             const data = res.data;
@@ -416,12 +627,23 @@ export default function CustomerUploadCenter({ onRefresh }) {
             loadUploads();
         } catch (e) {
             setApiProblem(apiError(e, "The upload could not be saved."));
-            setFailedAt(4); setPhase("failed");
+            setFailedAt(5); setPhase("failed");
+        } finally {
+            clearTimeout(scoreTimer);
         }
     }
 
     // --- table rows (one list for both before and after saving)
     const outcomeByRow = useMemo(() => Object.fromEntries((summary?.outcomes || []).map((o) => [o.rowNo, o])), [summary]);
+
+    const notesByRow = useMemo(() => {
+        const map = {};
+        Object.entries(parsed?.notes || {}).forEach(([key, note]) => {
+            const [index, col] = key.split("|");
+            (map[Number(index) + 2] ||= {})[col] = note;
+        });
+        return map;
+    }, [parsed]);
 
     const tableRows = useMemo(() => records.map((r) => {
         const out = outcomeByRow[r.rowNo];
@@ -434,8 +656,20 @@ export default function CustomerUploadCenter({ onRefresh }) {
         const pending = !out && r.status === "changed"
             ? r.diffs.map((x) => ({ ...x, pending: true }))
             : [];
-        return { ...r, status, d, pending, hist: history[r.customerId] || [], reason: out?.reason || r.reasons?.[0] };
-    }), [records, outcomeByRow, stored, history]);
+        return {
+            ...r, status, fileStatus: r.status, d, pending, hist: history[r.customerId] || [], reason: out?.reason || r.reasons?.join(". "),
+            notes: notesByRow[r.rowNo] || {},
+            resolved: !out && !!resolved[r.rowNo]
+        };
+    }), [records, outcomeByRow, stored, history, notesByRow, resolved]);
+
+    // Rows shown in the "Ready" list (before saving) and in the green result list (after saving)
+    const readyRows = tableRows.filter((r) => r.status === "new" || (r.status === "changed" && decisions[r.rowNo]));
+    // A repeat with the same Customer ID and the same values loses no data, so it does not count as left out.
+    const isExactRepeat = (r) => r.fileStatus === "duplicate" && r.conflictFields?.includes("customer_id");
+    const leftOut = tableRows.filter((r) => ["skipped", "failed"].includes(r.status) && !isExactRepeat(r));
+    const problemCount = tableRows.filter((r) => PROBLEM_STATUSES.includes(r.status) && !isExactRepeat(r)).length;
+    const resultRows = summary ? [...tableRows.filter((r) => !leftOut.includes(r)), ...leftOut] : [];
 
     const visible = useMemo(() => {
         const needle = q.trim().toLowerCase();
@@ -481,17 +715,41 @@ export default function CustomerUploadCenter({ onRefresh }) {
                 ]);
                 setStored((s) => ({ ...s, ...Object.fromEntries(c.data.customers.map((x) => [x.customerId, x])) }));
                 setHistory((s) => ({ ...s, ...h.data.changes }));
-                setToast("Customer saved. Change history updated.");
+                setToast({ text: "Customer saved. Change history updated." });
             } else {
                 // not saved yet -> fix the value in the file and compare again
                 setReanalysing(true);
+                const index = r.rowNo - 2;
+                const edits = Object.fromEntries(modifiedFields.map((f) => [f, vals[f]]));
+                const cleaned = preprocessRow({ ...parsed.rows[index], ...edits }); // typed values get the same cleaning
                 const rows = parsed.rows.slice();
-                rows[r.rowNo - 2] = { ...rows[r.rowNo - 2], ...Object.fromEntries(modifiedFields.map((f) => [f, vals[f]])) };
+                rows[index] = cleaned.row;
+                const notes = { ...parsed.notes };
+                modifiedFields.forEach((f) => {
+                    delete notes[`${index}|${f}`];
+                    if (cleaned.notes[f]) notes[`${index}|${f}`] = cleaned.notes[f];
+                });
+
                 const data = await analyse(rows);
-                setParsed((p) => ({ ...p, rows }));
+                setParsed((p) => ({ ...p, rows, notes }));
                 setAnalysis(data);
                 setDecisions((d) => Object.fromEntries(Object.entries(d).filter(([k]) => data.records.find((x) => String(x.rowNo) === k)?.status === "changed")));
-                setToast("Row updated and compared again.");
+
+                // Rows that had a problem before this edit and do not have one now are resolved
+                const before = Object.fromEntries(records.map((x) => [x.rowNo, x.status]));
+                const nextResolved = {};
+                data.records.forEach((x) => {
+                    if (PROBLEM_STATUSES.includes(x.status)) return;
+                    if (resolved[x.rowNo] || PROBLEM_STATUSES.includes(before[x.rowNo])) nextResolved[x.rowNo] = true;
+                });
+                setResolved(nextResolved);
+
+                const now = data.records.find((x) => x.rowNo === r.rowNo);
+                if (now && PROBLEM_STATUSES.includes(now.status)) {
+                    setToast({ warn: true, text: `Your change is kept, but this row still has a problem: ${now.reasons.join(". ")}` });
+                } else {
+                    setToast({ text: PROBLEM_STATUSES.includes(r.status) ? `Resolved. ${RESOLVED_TEXT[now?.status] || ""}.` : "Row updated and compared again." });
+                }
             }
             setEditing(null);
         } catch (e) {
@@ -529,7 +787,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
                         <Download size={16} /> Template
                     </button>
                 </div>
-                <div className="px-4 sm:px-8 py-6"><Stepper states={stepStates} /></div>
+                <div className="px-4 sm:px-8 py-6 overflow-x-auto"><Stepper states={stepStates} /></div>
             </div>
 
             {/* DROPZONE / FILE CARD */}
@@ -557,7 +815,12 @@ export default function CustomerUploadCenter({ onRefresh }) {
                 <div className="rounded-2xl bg-white card-shadow p-4 flex flex-wrap items-center gap-4">
                     <div className="h-12 w-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center"><FileSpreadsheet size={24} /></div>
                     <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-slate-900 truncate">{file.name}</p>
+                        <FileName
+                            name={file.name}
+                            original={file.original}
+                            canRename={phase === "review"}
+                            onRename={(name) => setFile((f) => ({ ...f, name }))}
+                        />
                         <p className="text-sm text-slate-500">
                             {formatBytes(file.size)}
                             {parsed && <> · <b className="text-slate-700">{parsed.rows.length.toLocaleString("en-IN")}</b> records detected</>}
@@ -615,11 +878,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
                             <h3 className="text-lg font-bold text-slate-900">Comparison result</h3>
                             <p className="text-sm text-slate-500">{counts.total.toLocaleString("en-IN")} records compared with the database. Nothing has been saved yet.</p>
                         </div>
-                        {(parsed?.headerFixes?.length > 0 || Object.keys(parsed?.notes || {}).length > 0) && (
-                            <span className="inline-flex items-center gap-1.5 text-xs rounded-full bg-blue-50 text-blue-700 px-3 py-1">
-                                <Info size={13} /> {parsed.headerFixes.length} column name(s) matched · {Object.keys(parsed.notes).length} value(s) tidied
-                            </span>
-                        )}
+                        <PreprocessingChip parsed={parsed} />
                     </div>
                     <div className="mt-4 grid grid-cols-2 md:grid-cols-6 gap-3">
                         {[["new", "New customers", "text-emerald-700 bg-emerald-50"], ["unchanged", "No changes", "text-slate-700 bg-slate-100"],
@@ -664,6 +923,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
                             <h3 className="text-lg font-bold text-slate-900">Customer records</h3>
                             <p className="text-xs text-slate-500">
                                 {phase === "done" ? "Saved values. Hover a highlighted value to see its change history." : "Preview of the file. Highlighted values will change if you update."}
+                                {Object.keys(parsed?.notes || {}).length > 0 && " Hover a dotted value to see how it was cleaned."}
                             </p>
                         </div>
                         <div className="relative">
@@ -686,7 +946,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
                                       ["employment", "Occupation", "occupation"], ["location", "Location"], ["propensity", "Propensity"], ["status", "Record Status"]].map(([key, label, k2]) => {
                                         const sk = k2 || key;
                                         return (
-                                            <th key={key} className="px-4 py-3 font-semibold whitespace-nowrap">
+                                            <th key={key} className="px-3 py-3 font-semibold whitespace-nowrap">
                                                 <button onClick={() => toggleSort(sk)} className="inline-flex items-center gap-1 hover:text-slate-900">
                                                     {label}
                                                     {sort.key === sk ? (sort.dir === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />) : <ChevronDown size={14} className="opacity-20" />}
@@ -694,7 +954,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
                                             </th>
                                         );
                                     })}
-                                    <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                                    <th className="px-3 py-3 font-semibold text-right">Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -705,22 +965,30 @@ export default function CustomerUploadCenter({ onRefresh }) {
                                     const hist = r.hist.filter((h) => h.source);
                                     const canEdit = phase === "review" || (phase === "done" && !!stored[r.customerId]);
                                     return (
-                                        <tr key={r.rowNo} className={`border-t border-slate-100 transition-colors hover:bg-slate-50/80 ${r.status === "failed" ? "bg-rose-50/40" : ""}`}>
-                                            <td className="px-4 py-3 font-mono text-xs text-slate-700">{r.d.customerId || "—"}</td>
-                                            <td className="px-4 py-3 font-medium text-slate-900"><Cell value={r.d.name} field="name" history={hist} pending={r.pending} /></td>
-                                            <td className="px-4 py-3 whitespace-nowrap"><Cell value={r.d.phone} field="phone" history={hist} pending={r.pending} /></td>
-                                            <td className="px-4 py-3"><Cell value={r.d.email} field="email" history={hist} pending={r.pending} /></td>
-                                            <td className="px-4 py-3 whitespace-nowrap"><Cell value={r.d.salary} field="monthly_income" history={hist} pending={r.pending} /></td>
-                                            <td className="px-4 py-3"><Cell value={r.d.occupation} field="employment_type" history={hist} pending={r.pending} /></td>
-                                            <td className="px-4 py-3"><Cell value={r.d.location} field="city" history={hist} pending={r.pending} /></td>
-                                            <td className="px-4 py-3 tabular-nums"><Cell value={r.d.propensity === "" ? "" : `${r.d.propensity}`} field="propensity_score_demo" history={hist} pending={r.pending} /></td>
-                                            <td className="px-4 py-3">
-                                                <div title={r.reason || ""}><StatusBadge status={r.status} /></div>
+                                        <tr key={r.rowNo} className={`border-t border-slate-100 transition-colors hover:bg-slate-50/80 ${r.resolved ? "bg-emerald-50/60" : r.status === "failed" ? "bg-rose-50/40" : ""}`}>
+                                            <td className="px-3 py-3 font-mono text-xs text-slate-700">{r.d.customerId || "—"}<RowCleaned notes={r.notes} /></td>
+                                            <td className="px-3 py-3 font-medium text-slate-900"><Cell value={r.d.name} field="name" history={hist} pending={r.pending} notes={r.notes} /></td>
+                                            <td className="px-3 py-3 whitespace-nowrap"><Cell value={r.d.phone} field="phone" history={hist} pending={r.pending} notes={r.notes} /></td>
+                                            <td className="px-3 py-3"><Cell value={r.d.email} field="email" history={hist} pending={r.pending} notes={r.notes} /></td>
+                                            <td className="px-3 py-3 whitespace-nowrap"><Cell value={r.d.salary} field="monthly_income" history={hist} pending={r.pending} notes={r.notes} /></td>
+                                            <td className="px-3 py-3"><Cell value={r.d.occupation} field="employment_type" history={hist} pending={r.pending} notes={r.notes} /></td>
+                                            <td className="px-3 py-3"><Cell value={r.d.location} field="city" history={hist} pending={r.pending} notes={r.notes} /></td>
+                                            <td className="px-3 py-3 tabular-nums"><Cell value={r.d.propensity === "" ? "" : `${r.d.propensity}`} field="propensity_score_demo" history={hist} pending={r.pending} notes={r.notes} /></td>
+                                            <td className="px-3 py-3">
+                                                <div title={r.reason || ""} className="flex flex-wrap items-center gap-1.5">
+                                                    {r.resolved && (
+                                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-semibold text-white">
+                                                            <Check size={12} strokeWidth={3} /> Resolved
+                                                        </span>
+                                                    )}
+                                                    <StatusBadge status={r.status} />
+                                                </div>
+                                                {r.resolved && <p className="mt-1 text-[11px] text-emerald-700 max-w-[220px] leading-snug">{RESOLVED_TEXT[r.status]}</p>}
                                                 {r.reason && ["failed", "conflict", "duplicate", "skipped"].includes(r.status) && (
                                                     <p className="mt-1 text-[11px] text-slate-500 max-w-[220px] leading-snug">{r.reason}</p>
                                                 )}
                                             </td>
-                                            <td className="px-4 py-3 text-right">
+                                            <td className="px-3 py-3 text-right">
                                                 {canEdit ? (
                                                     <button onClick={() => openEdit(r)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700">
                                                         <Pencil size={12} /> Edit
@@ -748,18 +1016,64 @@ export default function CustomerUploadCenter({ onRefresh }) {
                 </div>
             )}
 
-            {/* COMPLETE BAR */}
+            {/* COMPLETE BAR: what will happen to each row, then the button */}
             {(phase === "review" || phase === "committing") && counts && (
-                <div className="sticky bottom-3 z-20 rounded-2xl bg-white card-shadow border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-sm text-slate-600">
-                        {undecided.length > 0
-                            ? <><b className="text-amber-700">{undecided.length}</b> changed customer(s) still need a decision.</>
-                            : <>Ready: <b>{counts.new}</b> new will be added{changed.length ? <>, <b>{changed.filter((r) => decisions[r.rowNo] === "update").length}</b> will be updated</> : null}.</>}
-                    </p>
-                    <button onClick={commit} disabled={phase === "committing" || undecided.length > 0 || (counts.new === 0 && changed.length === 0)}
-                        className="brand-gradient inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-sm font-semibold disabled:opacity-50">
-                        {phase === "committing" ? <><Loader2 size={16} className="animate-spin" /> Saving…</> : <>Complete Upload <ArrowRight size={16} /></>}
-                    </button>
+                <div className="sticky bottom-3 z-20 rounded-2xl bg-white card-shadow border border-slate-200 p-4">
+                    {undecided.length === 0 && readyRows.length > 0 && (
+                        <ul className="mb-3 max-h-36 overflow-y-auto border-b border-slate-100 pb-2" aria-label="Rows ready to upload">
+                            {readyRows.slice(0, MAX_LISTED).map((r) => {
+                                const choice = decisions[r.rowNo];
+                                if (r.status === "new") return <ResultLine key={r.rowNo} rec={r}>will be added as a new customer</ResultLine>;
+                                if (choice === "update") return <ResultLine key={r.rowNo} rec={r}>will be updated: <FieldChanges diffs={r.diffs} /></ResultLine>;
+                                return <ResultLine key={r.rowNo} rec={r} tone="none">{choice === "keep" ? "keeps its existing information" : "will be skipped"}</ResultLine>;
+                            })}
+                            {readyRows.length > MAX_LISTED && <li className="py-1.5 text-sm text-slate-500">and {readyRows.length - MAX_LISTED} more rows, listed in the table above</li>}
+                        </ul>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-sm text-slate-600">
+                            {undecided.length > 0
+                                ? <><b className="text-amber-700">{undecided.length}</b> changed customer(s) still need a decision.</>
+                                : <>Ready: <b>{counts.new}</b> new will be added{changed.length ? <>, <b>{changed.filter((r) => decisions[r.rowNo] === "update").length}</b> will be updated</> : null}.</>}
+                            {problemCount > 0 && (
+                                <span className="text-amber-700"> {problemCount} row(s) will be left out unless you fix them.</span>
+                            )}
+                        </p>
+                        <button onClick={commit} disabled={phase === "committing" || undecided.length > 0 || (counts.new === 0 && changed.length === 0)}
+                            className="brand-gradient inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-sm font-semibold disabled:opacity-50">
+                            {phase === "committing" ? <><Loader2 size={16} className="animate-spin" /> Saving…</> : <>Complete Upload <ArrowRight size={16} /></>}
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* GREEN RESULT: what was really saved, row by row (from the server's answer) */}
+            {phase === "done" && summary && (
+                <div ref={resultRef} role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+                    <div className="flex items-center gap-3">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Check size={24} strokeWidth={3} /></span>
+                        <div>
+                            <h3 className="text-lg font-bold text-emerald-800">
+                                {leftOut.length === 0
+                                    ? "The dataset is fully uploaded"
+                                    : `Upload saved, ${leftOut.length} of ${summary.totalRecords} rows left out`}
+                            </h3>
+                            <p className="text-sm text-emerald-700">
+                                {file?.name}: {summary.newCustomers} added, {summary.updatedRecords} updated, {summary.unchangedRecords} unchanged
+                            </p>
+                        </div>
+                    </div>
+                    <ul className="mt-4 max-h-72 overflow-y-auto rounded-xl border border-emerald-100 bg-white px-4 py-2 divide-y divide-slate-100">
+                        {resultRows.slice(0, MAX_LISTED).map((r) => {
+                            if (r.status === "added") return <ResultLine key={r.rowNo} rec={r}>was added</ResultLine>;
+                            if (r.status === "updated") return <ResultLine key={r.rowNo} rec={r}>was updated: <FieldChanges diffs={r.diffs} /></ResultLine>;
+                            if (r.status === "kept") return <ResultLine key={r.rowNo} rec={r}>kept its existing information</ResultLine>;
+                            if (r.status === "unchanged") return <ResultLine key={r.rowNo} rec={r}>was already up to date</ResultLine>;
+                            if (isExactRepeat(r)) return <ResultLine key={r.rowNo} rec={r} tone="none">is a repeated row, so it was saved only once</ResultLine>;
+                            return <ResultLine key={r.rowNo} rec={r} tone="warn">was not saved. {r.reason}</ResultLine>;
+                        })}
+                        {resultRows.length > MAX_LISTED && <li className="py-1.5 text-sm text-slate-500">and {resultRows.length - MAX_LISTED} more rows, listed in the table above</li>}
+                    </ul>
                 </div>
             )}
 
@@ -768,7 +1082,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
                 <div className="rounded-2xl bg-white card-shadow p-6">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                            <h3 className="text-xl font-bold text-slate-900 flex items-center gap-2"><Check className="text-emerald-600" /> Upload completed</h3>
+                            <h3 className="text-xl font-bold text-slate-900 flex items-center gap-2">Upload summary</h3>
                             <p className="text-sm text-slate-500 mt-1">
                                 Upload ID <code className="bg-slate-100 px-2 py-0.5 rounded">{summary.uploadId}</code>
                                 <button onClick={() => navigator.clipboard?.writeText(summary.uploadId)} className="ml-2 text-blue-600 hover:underline inline-flex items-center gap-1"><Copy size={12} /> Copy</button>
@@ -841,14 +1155,18 @@ export default function CustomerUploadCenter({ onRefresh }) {
                     busy={editBusy}
                     serverError={editErr}
                     allowId={editing.allowId}
+                    notice={PROBLEM_STATUSES.includes(editing.rec.status) ? editing.rec.reason : ""}
+                    problemFields={editing.rec.conflictFields}
                     onSave={saveEdit}
                     onCancel={() => !editBusy && setEditing(null)}
                 />
             )}
 
             {toast && (
-                <div className="fixed bottom-6 right-6 z-[95] rounded-xl bg-slate-900 text-white px-4 py-3 text-sm shadow-2xl cb-pop flex items-center gap-2">
-                    <Check size={16} className="text-emerald-400" /> {toast}
+                <div className="fixed top-20 right-6 z-[95] rounded-xl bg-slate-900 text-white px-4 py-3 text-sm shadow-2xl cb-pop flex items-start gap-2 max-w-md">
+                    {toast.warn
+                        ? <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-400" />
+                        : <Check size={16} className="mt-0.5 shrink-0 text-emerald-400" />} {toast.text}
                 </div>
             )}
         </div>

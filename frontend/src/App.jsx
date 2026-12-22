@@ -1974,7 +1974,6 @@ const menuItems = {
         { name: "Customer Management", icon: Users },
         { name: "Upload Customer Data", icon: Upload },
         { name: "Customer Allocation", icon: Users },
-        { name: "Team Performance", icon: BarChart3 },
         { name: "Sales Requests", icon: ClipboardList },
                 { name: "Callback Reassignments", icon: RefreshCw },
         { name: "Pipeline Requests", icon: Layers },
@@ -2308,7 +2307,7 @@ const todaysCustomers =
                         ["Calls Recorded Today", uniqueCustomers(todayLogs), Phone]
                     ]}
                 />
-                <CustomerTable customers={customers} />
+                <CustomerTable customers={customers} managerView />
             </>
         );
     }
@@ -2448,20 +2447,28 @@ if (active === "Pipeline Approvals" && isSuper) {
     return <IntentVerificationPanel user={user} />;
 }
 
-        if (
-            active === "Performance" ||
-            active === "Team Performance"
-        ) {
+        if (active === "Performance") {
             return (
-                <PerformancePanel
-                    customers={isManager ? customers : myCustomers}
-                    user={user}
-                />
+                <div className="@container">
+                    <PerformancePanel customers={myCustomers} user={user} />
+                </div>
             );
         }
 
+        // Dashboard on the left, Team Performance on the right (stacked on small screens).
+        // @container lets the cards inside each half size themselves to the half, not the screen.
         if (active === "Dashboard") {
-            return <InsightsPanel customers={customers} />;
+            return (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 items-start">
+                    <div className="@container min-w-0">
+                        <InsightsPanel customers={customers} />
+                    </div>
+
+                    <div className="@container min-w-0">
+                        <PerformancePanel customers={customers} user={user} />
+                    </div>
+                </div>
+            );
         }
 
         if (active === "User Management") {
@@ -2766,6 +2773,7 @@ function CustomerViewModal({
     customer,
     underReview,
     viewOnly,
+    hideActions = false,
     calls = [],
     callOpen = false,
     user,
@@ -2793,7 +2801,7 @@ function CustomerViewModal({
             </div>
         ) : null;
 
-    const actions = viewOnly ? null : (
+    const actions = viewOnly || hideActions ? null : (
         <div className="grid grid-cols-3 gap-3 bg-white px-4 py-4">
             <button
                 type="button"
@@ -2904,11 +2912,14 @@ function CustomerTable({
     customers,
     showCallActions = false,
     viewOnly = false,
+    managerView = false,   // Manager: no Preferred Time column, View details without Call / SMS / Email
     onRefresh,
     user,
     attendCallback,
     onAttendDone
 }) {
+    const showDetailsButton = showCallActions || managerView;
+
     const [viewCustomer, setViewCustomer] = useState(null);
     // Which customer has the call panel open inside View details
     const [callOpenFor, setCallOpenFor] = useState(null);
@@ -3003,9 +3014,11 @@ function CustomerTable({
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Customer</th>
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Product</th>
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Propensity</th>
-                        <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Preferred Time</th>
+                        {!managerView && (
+                            <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Preferred Time</th>
+                        )}
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap text-center">Call Outcome</th>
-                        {showCallActions && (
+                        {showDetailsButton && (
                             <th className="px-3 py-3.5 font-semibold whitespace-nowrap text-center">Actions</th>
                         )}
                     </tr>
@@ -3061,9 +3074,11 @@ function CustomerTable({
                                     </td>
 
                                     {/* PREFERRED TIME */}
-                                    <td className="px-3 py-3.5 align-middle text-slate-600 leading-snug">
-                                        {customer.preferredTime}
-                                    </td>
+                                    {!managerView && (
+                                        <td className="px-3 py-3.5 align-middle text-slate-600 leading-snug">
+                                            {customer.preferredTime}
+                                        </td>
+                                    )}
 
                                     {/* CALL OUTCOME (today's call only) */}
                                     <td className="px-3 py-3.5 align-middle text-center">
@@ -3092,7 +3107,7 @@ function CustomerTable({
                                     </td>
 
                                     {/* ACTIONS: View details only */}
-                                    {showCallActions && (
+                                    {showDetailsButton && (
                                         <td className="px-3 py-3.5 align-middle text-center">
                                             <button
                                                 type="button"
@@ -3116,6 +3131,7 @@ function CustomerTable({
                     customer={viewCustomer}
                     underReview={isUnderManagerReview(viewCustomer.id)}
                     viewOnly={viewOnly}
+                    hideActions={managerView}
                     calls={callsOfCustomer(callLogs, viewCustomer.id)}
                     callOpen={String(callOpenFor) === String(viewCustomer.id)}
                     user={user}
@@ -5641,6 +5657,35 @@ function IntentVerificationPanel({ user }) {
                 new Date(b.date) - new Date(a.date)
         );
 
+    // One group per customer, so a customer called twice is named once.
+    // Groups: latest call first. Inside a group: History 1 = first call of the day.
+    const customerKeyOf = log =>
+        String(log.customerId || log.customerName || log.id);
+
+    // Numbered from all of today's calls, so a filter never renumbers them.
+    const historyNo = {};
+    const callsToday = {};
+    logs
+        .filter(log => isSameDay(log.date))
+        .filter(log => isManager || log.salesId === user.id)
+        .sort((a, b) => new Date(a.date) - new Date(b.date))
+        .forEach(log => {
+            const key = customerKeyOf(log);
+            callsToday[key] = (callsToday[key] || 0) + 1;
+            historyNo[String(log.id)] = callsToday[key];
+        });
+
+    const groupMap = new Map();
+    visibleLogs.forEach(log => {
+        const key = customerKeyOf(log);
+        if (!groupMap.has(key)) groupMap.set(key, []);
+        groupMap.get(key).push(log);
+    });
+    const customerGroups = [...groupMap.entries()].map(([key, calls]) => ({
+        key,
+        calls: [...calls].reverse()
+    }));
+
     const resultById = Object.fromEntries(
         results.map(item => [
             String(item.callId),
@@ -5951,7 +5996,9 @@ function IntentVerificationPanel({ user }) {
 
                             {" · "}
 
-                            {visibleLogs.length} calls
+                            {customerGroups.length} {customerGroups.length === 1 ? "customer" : "customers"}
+                            {" · "}
+                            {visibleLogs.length} {visibleLogs.length === 1 ? "call" : "calls"}
 
                         </p>
 
@@ -6049,16 +6096,25 @@ function IntentVerificationPanel({ user }) {
                             </thead>
 
                             <tbody>
-                                {visibleLogs.map(log => {
+                                {customerGroups.flatMap(group => group.calls.map((log, index) => {
                                     const result = resultById[String(log.id)];
 
                                     return (
                                         <tr
                                             key={log.id}
-                                            className="border-t border-slate-100 hover:bg-slate-50/70"
+                                            className={`${index === 0 ? "border-t border-slate-100" : ""} hover:bg-slate-50/70`}
                                         >
-                                            <td className="p-3 font-semibold text-slate-900">
-                                                {log.customerName || log.customerId || "Customer"}
+                                            <td className="p-3 text-slate-900">
+                                                {index === 0 && (
+                                                    <span className="block font-semibold">
+                                                        {log.customerName || log.customerId || "Customer"}
+                                                    </span>
+                                                )}
+                                                {callsToday[group.key] > 1 && (
+                                                    <span className="mt-1 inline-block rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
+                                                        History {historyNo[String(log.id)]}
+                                                    </span>
+                                                )}
                                             </td>
 
                                             <td className="p-3 whitespace-nowrap text-slate-600">
@@ -6107,7 +6163,7 @@ function IntentVerificationPanel({ user }) {
                                             </td>
                                         </tr>
                                     );
-                                })}
+                                }))}
                             </tbody>
                         </table>
                     </div>
@@ -6149,6 +6205,8 @@ function IntentVerificationPanel({ user }) {
                                     <p className="mt-1 text-sm text-slate-500">
                                         {viewLog.customerName || viewLog.customerId || "Customer"}
                                         {" · "}
+                                        {callsToday[customerKeyOf(viewLog)] > 1 &&
+                                            `History ${historyNo[String(viewLog.id)]} · `}
                                         {new Date(viewLog.date).toLocaleString()}
                                         {" · Rep: "}
                                         {viewLog.salesId || "—"}
@@ -7346,7 +7404,6 @@ setSavedMessage("Conversation saved successfully!");
 function PerformancePanel({ customers, user }) {
     const [period, setPeriod] = useState("30");
     const [refreshKey, setRefreshKey] = useState(0);
-    const [notesLog, setNotesLog] = useState(null);
 
     // Read the latest CRM activity whenever this page opens.
     const allLogs = getData("crm_call_logs");
@@ -7555,43 +7612,6 @@ function PerformancePanel({ customers, user }) {
         };
     }).sort((a, b) => b.conversions - a.conversions);
 
-            // Propensity score of the customer a call log belongs to
-    function getPropensity(log) {
-        const customer = customers.find(
-            c => String(c.id) === String(log.customerId)
-        ) || customers.find(
-            c => c.name === log.customerName
-        );
-
-        const score = Number(customer?.propensity);
-        return Number.isFinite(score) ? score : null;
-    }
-
-    function propensityBadge(score) {
-        if (score === null) return "bg-slate-100 text-slate-700";
-        if (score >= 75) return "bg-green-100 text-green-700";
-        if (score >= 50) return "bg-yellow-100 text-yellow-700";
-        return "bg-red-100 text-red-700";
-    }
-
-    function formatDate(value) {
-        if (!value) return "—";
-
-        const date = new Date(value);
-
-        if (Number.isNaN(date.getTime())) {
-            return "—";
-        }
-
-        return date.toLocaleString("en-IN", {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit"
-        });
-    }
-
     function refreshDashboard() {
         setRefreshKey(value => value + 1);
     }
@@ -7604,7 +7624,7 @@ function PerformancePanel({ customers, user }) {
 
             {/* HEADER */}
 
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div className="flex flex-col @2xl:flex-row @2xl:items-center @2xl:justify-between gap-4">
 
                 <div>
                     <h2 className="text-2xl font-bold text-slate-900">
@@ -7643,7 +7663,7 @@ function PerformancePanel({ customers, user }) {
 
             {/* KPI CARDS */}
 
-            <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
+            <div className="grid @md:grid-cols-3 @5xl:grid-cols-4 gap-5">
 
                
 
@@ -7707,7 +7727,7 @@ function PerformancePanel({ customers, user }) {
                     Performance Summary
                 </h3>
 
-                <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
+                <div className="grid grid-cols-2 @5xl:grid-cols-4 gap-5">
 
                     <div>
                         <p className="text-slate-400 text-sm">
@@ -7751,7 +7771,7 @@ function PerformancePanel({ customers, user }) {
 
             {/* SECONDARY KPI CARDS */}
 
-            <div className="grid sm:grid-cols-3 gap-5">
+            <div className="grid @md:grid-cols-3 gap-5">
 
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                     <p className="text-sm text-slate-500">
@@ -7893,7 +7913,7 @@ function PerformancePanel({ customers, user }) {
 
             {/* OUTCOME AND CUSTOMER STATUS */}
 
-            <div className="grid xl:grid-cols-2 gap-6">
+            <div className="grid @4xl:grid-cols-2 gap-6">
 
                 <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
 
@@ -7923,7 +7943,8 @@ function PerformancePanel({ customers, user }) {
                                     paddingAngle={3}
                                     {...PIE_PROPS}
                                 >
-                                    {outcomeData.map((entry, index) => (
+                                    {/* skip empty outcomes here too, so each slice keeps its own colour */}
+                                    {outcomeData.map((entry, index) => entry.value > 0 && (
                                         <Cell
                                             key={entry.name}
                                             fill={outcomeColors[index]}
@@ -8117,84 +8138,6 @@ function PerformancePanel({ customers, user }) {
 
             )}
 
-            {/* PASTE THE POPUP HERE */}
-                        {/* VIEW NOTES POPUP */}
-
-            {notesLog && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 cb-fade-in"
-                    onClick={() => setNotesLog(null)}
-                >
-                    <div
-                        className="bg-white rounded-2xl card-shadow w-full max-w-lg overflow-hidden cb-pop"
-                        onClick={e => e.stopPropagation()}
-                    >
-                        <div className="px-6 py-4 brand-gradient text-white flex items-center justify-between gap-3">
-                            <h3 className="text-lg font-bold text-white">
-                                Call Notes
-                            </h3>
-
-                            <button
-                                onClick={() => setNotesLog(null)}
-                                className="text-white text-2xl leading-none"
-                            >
-                                ×
-                            </button>
-                        </div>
-
-                        <div className="p-6 space-y-4">
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <p className="text-xs text-slate-500">Customer</p>
-                                    <p className="text-sm font-semibold text-slate-900">
-                                        {notesLog.customerName || "Customer"}
-                                    </p>
-                                </div>
-
-                                <div>
-                                    <p className="text-xs text-slate-500">Propensity Score</p>
-                                    <span className={`inline-block mt-1 px-3 py-1 rounded-full text-xs font-semibold ${propensityBadge(getPropensity(notesLog))}`}>
-                                        {getPropensity(notesLog) === null
-                                            ? "—"
-                                            : `${getPropensity(notesLog)}%`}
-                                    </span>
-                                </div>
-
-                                <div>
-                                    <p className="text-xs text-slate-500">Outcome</p>
-                                    <p className="text-sm font-semibold text-slate-900">
-                                        {notesLog.outcome || "Not recorded"}
-                                    </p>
-                                </div>
-
-                                <div>
-                                    <p className="text-xs text-slate-500">Date</p>
-                                    <p className="text-sm font-semibold text-slate-900">
-                                        {formatDate(notesLog.date)}
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div>
-                                <p className="text-xs text-slate-500 mb-2">Notes</p>
-                                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm text-slate-700 whitespace-pre-wrap max-h-72 overflow-y-auto">
-                                    {notesLog.notes || "No notes were recorded for this call."}
-                                </div>
-                            </div>
-
-                            <button
-                                onClick={() => setNotesLog(null)}
-                                className="brand-gradient w-full px-4 py-3 rounded-xl font-medium"
-                            >
-                                Close
-                            </button>
-
-                        </div>
-                    </div>
-                </div>
-            )}
-
         </div>
     );
 }
@@ -8281,7 +8224,7 @@ function InsightsPanel({ customers }) {
             </div>
 
             {/* KPI CARDS */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="grid grid-cols-2 @4xl:grid-cols-4 gap-5">
 
                 <div className="bg-white p-5 rounded-2xl card-shadow">
                     <p className="text-sm text-slate-500">Total Customers</p>
@@ -8324,7 +8267,7 @@ function InsightsPanel({ customers }) {
             </div>
 
             {/* SECONDARY METRICS */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 @md:grid-cols-3 gap-5">
 
                 <div className="bg-white p-5 rounded-2xl card-shadow">
                     <p className="text-slate-500 text-sm">Interested Customers</p>
@@ -8350,11 +8293,11 @@ function InsightsPanel({ customers }) {
             </div>
 
             {/* CHARTS */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="grid grid-cols-1 @4xl:grid-cols-2 gap-5">
 
                 {/* PROPENSITY DISTRIBUTION */}
                 <div className="bg-white p-6 rounded-2xl card-shadow">
-                    <h3 className="text-lg font-bold text-white mb-4">
+                    <h3 className="text-lg font-bold text-slate-900 mb-4">
                         Propensity Distribution
                     </h3>
 
