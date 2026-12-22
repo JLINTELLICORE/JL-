@@ -1360,7 +1360,7 @@ function CallbackHistoryList({ history }) {
 
 // One compact table row. The details panel is shown OUTSIDE the table
 // (see ReassignmentTable) so the table never has to scroll sideways.
-function ReassignmentRow({ request, isOpen, viewing, onView, onApprove, onReject }) {
+function ReassignmentRow({ request, historyCount = 1, isOpen, viewing, onView, onApprove, onReject }) {
     const customer =
         asArray(getData("crm_customers")).find(
             c => String(c.id) === String(request.customerId)
@@ -1416,6 +1416,9 @@ function ReassignmentRow({ request, isOpen, viewing, onView, onApprove, onReject
                         <p className="text-xs text-slate-500">
                             {request.customerId}
                         </p>
+                        {historyCount > 1 && (
+                            <p className="text-xs text-slate-500">{historyCount} histories</p>
+                        )}
                     </div>
                 </div>
             </td>
@@ -1714,6 +1717,13 @@ function ReassignmentTable({ requests, manager, onChanged }) {
         setOpen({ id: request.id, mode, nonce: Date.now() });
     }
 
+    // One row per customer; their other requests open from View.
+    const customerGroups = groupByCustomer(requests, {
+        idOf: request => request.customerId,
+        nameOf: request => request.customerName,
+        dateOf: request => request.createdAt
+    });
+
     return (
         <div className="space-y-4">
 
@@ -1746,13 +1756,16 @@ function ReassignmentTable({ requests, manager, onChanged }) {
                     </thead>
 
                     <tbody>
-                        {requests.map(request => {
-                            const isOpen = Boolean(open && open.id === request.id);
+                        {customerGroups.map(group => {
+                            const opened = open && group.items.find(item => item.id === open.id);
+                            const request = opened || group.items[group.items.length - 1];
+                            const isOpen = Boolean(opened);
 
                             return (
-                                <Fragment key={request.id}>
+                                <Fragment key={group.key}>
                                     <ReassignmentRow
                                         request={request}
+                                        historyCount={group.items.length}
                                         isOpen={isOpen}
                                         viewing={isOpen && open.mode === null}
                                         onView={() => view(request)}
@@ -1763,6 +1776,13 @@ function ReassignmentTable({ requests, manager, onChanged }) {
                                     {isOpen && (
                                         <tr className="border-t border-slate-100 bg-slate-50">
                                             <td colSpan={9} className="p-4">
+                                                <HistoryTabs
+                                                    items={group.items}
+                                                    selected={request}
+                                                    onSelect={item => setOpen({ id: item.id, mode: null, nonce: Date.now() })}
+                                                    dateOf={item => item.createdAt}
+                                                    className="mb-4"
+                                                />
                                                 <ReassignmentDetails
                                                     key={`${request.id}-${open.nonce}`}
                                                     request={request}
@@ -2732,6 +2752,80 @@ function previousCallsOf(logs, customerId) {
     );
 }
 
+// ---- One name per customer, histories inside View ----
+// Groups records of the same customer. Groups keep the order of `items`;
+// inside a group the oldest record comes first, so it is History 1.
+// Customers are matched by ID: two people with the same name stay separate.
+// Old records saved without an ID join the customer of that name, if there is only one.
+function groupByCustomer(items, { idOf, nameOf, dateOf }) {
+    const nameKey = item => String(nameOf(item) || "").trim().toLowerCase();
+    const hasId = item => ![undefined, null, ""].includes(idOf(item));
+
+    const idsOfName = {};
+    items.filter(hasId).forEach(item => {
+        (idsOfName[nameKey(item)] ||= new Set()).add(String(idOf(item)));
+    });
+
+    const groups = new Map();
+    items.forEach((item, index) => {
+        const sameName = idsOfName[nameKey(item)];
+        const key = hasId(item)
+            ? `id:${idOf(item)}`
+            : sameName?.size === 1
+            ? `id:${[...sameName][0]}`
+            : nameKey(item)
+            ? `name:${nameKey(item)}`
+            : `row:${index}`;
+
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(item);
+    });
+
+    const time = item => new Date(dateOf(item)).getTime() || 0;
+
+    return [...groups].map(([key, list]) => ({
+        key,
+        items: [...list].sort((a, b) => time(a) - time(b))
+    }));
+}
+
+// Buttons "History 1", "History 2"... each with its date and time.
+// Shows nothing when there is only one record.
+function HistoryTabs({ items, selected, onSelect, dateOf, label = "History", className = "" }) {
+    if (items.length < 2) return null;
+
+    return (
+        <div className={`flex shrink-0 gap-2 overflow-x-auto ${className}`} role="tablist" aria-label={`${label} list`}>
+            {items.map((item, index) => {
+                const isSelected = item === selected;
+                const when = new Date(dateOf(item));
+
+                return (
+                    <button
+                        key={item.id ?? index}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => onSelect(item)}
+                        className={`shrink-0 rounded-xl border px-4 py-2 text-left transition-colors ${
+                            isSelected
+                                ? "border-blue-600 bg-blue-600 text-white"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-blue-300"
+                        }`}
+                    >
+                        <span className="block text-sm font-semibold">{label} {index + 1}</span>
+                        <span className={`block text-xs ${isSelected ? "text-blue-100" : "text-slate-500"}`}>
+                            {Number.isNaN(when.getTime())
+                                ? "Date unavailable"
+                                : `${when.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}, ${when.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", second: "2-digit" })}`}
+                        </span>
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
 // ======================================
 // CUSTOMER TABLE
 // ======================================
@@ -2807,6 +2901,12 @@ function CustomerViewModal({
     onSms,
     onEmail
 }) {
+    const [pickedCall, setPickedCall] = useState(null);
+
+    // Done mode: History 1 = first call. Opens on the latest one.
+    const callHistories = [...calls].reverse();
+    const shownCall = calls.includes(pickedCall) ? pickedCall : calls[0];
+
     // Call panel (Yes/No, AI Assist or Transcript) opens under the buttons
     const belowActions =
         !viewOnly && callOpen ? (
@@ -2884,7 +2984,14 @@ function CustomerViewModal({
                             <p className="text-sm text-slate-400">No calls recorded.</p>
                         ) : (
                             <div className="space-y-3">
-                                {calls.map(call => (
+                                <HistoryTabs
+                                    items={callHistories}
+                                    selected={shownCall}
+                                    onSelect={setPickedCall}
+                                    dateOf={call => call.date}
+                                />
+
+                                {[shownCall].map(call => (
                                     <div
                                         key={call.id}
                                         className="rounded-xl border border-slate-200 p-3"
@@ -4344,6 +4451,21 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
         tab === "callback" ? isCallbackRequested(item) : !isCallbackRequested(item)
     );
 
+    // Same customer twice in one column = one card. Each follow-up opens from View details.
+    const groupFollowups = list =>
+        groupByCustomer(list, {
+            idOf: item => item.customerId,
+            nameOf: item => item.customerName,
+            dateOf: item => item.dueAt
+        });
+
+    const detailItem = myItems.find(item => item.id === detailId) || null;
+    const detailGroup = detailItem
+        ? groupFollowups(
+            myItems.filter(item => getCategory(item) === getCategory(detailItem))
+        ).find(group => group.items.includes(detailItem)).items
+        : [];
+
         const columnStyle = {
             "Overdue": ["Needs attention", "bg-red-100 text-red-700"],
             "Due Today": ["Today", "bg-blue-100 text-blue-700"],
@@ -4400,6 +4522,7 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                         item => getCategory(item) === category
                     );
                     const [badge, tone] = columnStyle[category];
+                    const customerGroups = groupFollowups(categoryItems);
 
                     return (
                         <div
@@ -4429,9 +4552,9 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                                     </p>
                                 )}
 
-                                {categoryItems.map(item => (
+                                {customerGroups.map(({ key, items: [item, ...others] }) => (
                                     <div
-                                        key={item.id}
+                                        key={key}
                                         className="rounded-xl border border-slate-200 bg-white p-3 hover:shadow-sm transition-shadow"
                                     >
                                         <p className="font-semibold text-slate-900 truncate">
@@ -4441,6 +4564,12 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                                         <p className="text-xs text-slate-500 mt-1 truncate">
                                             {item.reason || "Customer follow-up"}
                                         </p>
+
+                                        {others.length > 0 && (
+                                            <p className="mt-1 text-xs font-semibold text-blue-700">
+                                                {others.length + 1} follow-ups, earliest shown
+                                            </p>
+                                        )}
 
                                         <div className="mt-3 flex items-center justify-between gap-2">
                                             <span className="text-xs text-slate-500">
@@ -4491,6 +4620,14 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                                 ✕
                             </button>
                         </div>
+
+                        <HistoryTabs
+                            items={detailGroup}
+                            selected={detailItem}
+                            onSelect={item => { setEditingId(null); setDetailId(item.id); }}
+                            dateOf={item => item.dueAt}
+                            className="mb-4"
+                        />
 
                         {myItems.filter(item => item.id === detailId).map(item => (
 
@@ -6255,36 +6392,13 @@ function IntentVerificationPanel({ user }) {
                             </div>
 
                             {/* One button per call: click a history to see its data */}
-                            {histories.length > 1 && (
-                                <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-slate-100 bg-slate-50 px-5 py-3" role="tablist" aria-label="Call histories">
-                                    {histories.map((call, index) => {
-                                        const selected = String(call.id) === String(viewLog.id);
-                                        const when = new Date(call.date);
-
-                                        return (
-                                            <button
-                                                key={call.id}
-                                                type="button"
-                                                role="tab"
-                                                aria-selected={selected}
-                                                onClick={() => { setShowNotes(false); setViewLog(call); }}
-                                                className={`shrink-0 rounded-xl border px-4 py-2 text-left transition-colors ${
-                                                    selected
-                                                        ? "border-blue-600 bg-blue-600 text-white"
-                                                        : "border-slate-200 bg-white text-slate-700 hover:border-blue-300"
-                                                }`}
-                                            >
-                                                <span className="block text-sm font-semibold">History {index + 1}</span>
-                                                <span className={`block text-xs ${selected ? "text-blue-100" : "text-slate-500"}`}>
-                                                    {when.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-                                                    {", "}
-                                                    {when.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", second: "2-digit" })}
-                                                </span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            )}
+                            <HistoryTabs
+                                items={histories}
+                                selected={histories.find(call => String(call.id) === String(viewLog.id))}
+                                onSelect={call => { setShowNotes(false); setViewLog(call); }}
+                                dateOf={call => call.date}
+                                className="border-b border-slate-100 bg-slate-50 px-5 py-3"
+                            />
 
                             <div className="p-5 overflow-y-auto space-y-5">
 
@@ -6861,7 +6975,9 @@ function HighlightedNotes({ text, sentence }) {
 function AIHistoryPage() {
     const [history, setHistory] = useState([]);
     const [search, setSearch] = useState("");
-    const [expandedId, setExpandedId] = useState(null);
+    // Open customer (one at a time) and the history picked inside it
+    const [openKey, setOpenKey] = useState(null);
+    const [pickedItem, setPickedItem] = useState(null);
 
     useEffect(() => {
         const loadHistory = () => {
@@ -6879,17 +6995,22 @@ function AIHistoryPage() {
         loadHistory();
     }, []);
 
-    const filteredHistory = history.filter((item) => {
-        const customer = (item.customer || "").toLowerCase();
-        const representative = (
-            item.salesRepresentative || ""
-        ).toLowerCase();
-
-        return (
-            customer.includes(search.toLowerCase()) ||
-            representative.includes(search.toLowerCase())
+    const matchesSearch = (item) =>
+        [item.customer, item.salesRepresentative].some((value) =>
+            (value || "").toLowerCase().includes(search.trim().toLowerCase())
         );
+
+    // One row per customer, latest conversation first. A customer is shown when any
+    // of their conversations matches the search, always with all their histories.
+    const newestFirst = [...history].sort(
+        (a, b) => (new Date(b.date).getTime() || 0) - (new Date(a.date).getTime() || 0)
+    );
+    const allGroups = groupByCustomer(newestFirst, {
+        idOf: item => item.customerId,
+        nameOf: item => item.customer,
+        dateOf: item => item.date
     });
+    const customerGroups = allGroups.filter(group => group.items.some(matchesSearch));
 
     const formatDate = (date) => {
         if (!date) return "Date unavailable";
@@ -7031,7 +7152,7 @@ function AIHistoryPage() {
                                 Customers
                             </p>
                             <p className="mt-1 text-2xl font-bold">
-                                {new Set(history.map(item => item.customer)).size}
+                                {allGroups.length}
                             </p>
                         </div>
                     </div>
@@ -7053,7 +7174,7 @@ function AIHistoryPage() {
             </div>
 
             {/* HISTORY TABLE */}
-            {filteredHistory.length === 0 ? (
+            {customerGroups.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center">
                     <div className="mb-3 text-4xl">📂</div>
                     <h3 className="text-lg font-bold text-slate-900">
@@ -7078,21 +7199,30 @@ function AIHistoryPage() {
                             </thead>
 
                             <tbody>
-                                {filteredHistory.map((item, index) => {
-                                    const isExpanded = expandedId === item.id;
-                                    const analysis = parseAnalysis(item.answer);
+                                {customerGroups.map((group) => {
+                                    const item = group.items[group.items.length - 1]; // latest
+                                    const isExpanded = openKey === group.key;
+                                    const shown = isExpanded && group.items.includes(pickedItem) ? pickedItem : item;
+                                    const analysis = isExpanded ? parseAnalysis(shown.answer) : null;
 
                                     return (
-                                        <Fragment key={item.id || index}>
+                                        <Fragment key={group.key}>
                                             <tr className="border-t border-slate-100 hover:bg-slate-50/70">
                                                 <td className="p-3">
                                                     <div className="flex items-center gap-3">
                                                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full brand-gradient text-xs font-bold text-white">
                                                             {getInitials(item.customer)}
                                                         </div>
-                                                        <span className="font-semibold text-slate-900">
-                                                            {item.customer || "Unknown Customer"}
-                                                        </span>
+                                                        <div>
+                                                            <span className="block font-semibold text-slate-900">
+                                                                {item.customer || "Unknown Customer"}
+                                                            </span>
+                                                            {group.items.length > 1 && (
+                                                                <span className="block text-xs text-slate-500">
+                                                                    {group.items.length} histories, latest shown
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                     </div>
                                                 </td>
 
@@ -7112,11 +7242,10 @@ function AIHistoryPage() {
 
                                                 <td className="p-3">
                                                     <button
-                                                        onClick={() =>
-                                                            setExpandedId(
-                                                                isExpanded ? null : item.id
-                                                            )
-                                                        }
+                                                        onClick={() => {
+                                                            setPickedItem(null);
+                                                            setOpenKey(isExpanded ? null : group.key);
+                                                        }}
                                                         className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
                                                             isExpanded
                                                                 ? "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -7133,6 +7262,20 @@ function AIHistoryPage() {
                                                     <td colSpan={5} className="p-5">
                                                         <div className="history-details space-y-5">
 
+                                                            <HistoryTabs
+                                                                items={group.items}
+                                                                selected={shown}
+                                                                onSelect={setPickedItem}
+                                                                dateOf={entry => entry.date}
+                                                            />
+
+                                                            {group.items.length > 1 && (
+                                                                <p className="text-sm text-slate-600">
+                                                                    Handled by <b className="text-slate-900">{shown.salesRepresentative || "Sales Representative"}</b>,
+                                                                    propensity <b className="text-slate-900">{shown.propensity ?? "N/A"}%</b> at that time
+                                                                </p>
+                                                            )}
+
                                                             <div>
                                                                 <h4 className="mb-2 text-sm font-semibold text-slate-900">
                                                                     Customer Conversation
@@ -7140,7 +7283,7 @@ function AIHistoryPage() {
 
                                                                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                                                                     <p className="whitespace-pre-wrap text-sm leading-7 text-slate-600">
-                                                                        <HighlightedNotes text={item.conversation} sentence={analysis.keySentence} />
+                                                                        <HighlightedNotes text={shown.conversation} sentence={analysis.keySentence} />
                                                                     </p>
                                                                 </div>
                                                             </div>
