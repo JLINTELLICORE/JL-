@@ -2319,9 +2319,10 @@ const todaysCustomers =
     ).length;
     const pending = callPlan.total - recorded;
 
-    // DONE = today's customers who were already called today.
-    const doneCustomers = todaysCustomers.filter(
-        c => todaysCallOf(todayLogs, c.id)
+    // DONE = every customer of this rep who has any recorded call (full history).
+    const allCallLogs = getData("crm_call_logs") || [];
+    const doneCustomers = myCustomers.filter(
+        c => callsOfCustomer(allCallLogs, c.id).length > 0
     );
     const showingDone = customerTab === "done";
 
@@ -2759,28 +2760,29 @@ function CustomerSummaryCards({ cards }) {
         </div>
     );
 }
-// View details popup: the blue card first, then the Why section with Call / SMS / Email
+// View details popup: the blue card first, then Call / SMS / Email, then details.
+// In Done mode it shows the full call history instead of the buttons.
 function CustomerViewModal({
     customer,
     underReview,
     viewOnly,
-    callOutcome,
+    calls = [],
     onClose,
     onCall,
     onSms,
     onEmail
 }) {
     const actions = viewOnly ? null : (
-        <div className="grid grid-cols-3 gap-2 border-b border-slate-100 bg-white px-4 py-3">
+        <div className="grid grid-cols-3 gap-3 bg-white px-4 py-4">
             <button
                 type="button"
                 onClick={onCall}
                 disabled={underReview}
                 title={underReview ? "Waiting for Manager review" : "Call customer"}
-                className={`flex items-center justify-center gap-2 p-3 rounded-lg text-sm font-semibold ${
+                className={`flex items-center justify-center gap-2 h-11 rounded-xl text-sm font-semibold transition-opacity ${
                     underReview
                         ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-                        : "brand-gradient text-white"
+                        : "brand-gradient text-white hover:opacity-90"
                 }`}
             >
                 <Phone size={15} />
@@ -2790,7 +2792,7 @@ function CustomerViewModal({
             <button
                 type="button"
                 onClick={onSms}
-                className="flex items-center justify-center gap-2 p-3 rounded-lg text-sm font-semibold bg-green-100 text-green-700 hover:bg-green-200"
+                className="flex items-center justify-center gap-2 h-11 rounded-xl text-sm font-semibold border border-green-200 bg-green-50 text-green-700 hover:bg-green-100 transition-colors"
             >
                 <MessageSquare size={15} />
                 SMS
@@ -2799,7 +2801,7 @@ function CustomerViewModal({
             <button
                 type="button"
                 onClick={onEmail}
-                className="flex items-center justify-center gap-2 p-3 rounded-lg text-sm font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200"
+                className="flex items-center justify-center gap-2 h-11 rounded-xl text-sm font-semibold border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors"
             >
                 <Mail size={15} />
                 Email
@@ -2819,11 +2821,45 @@ function CustomerViewModal({
                 <CustomerDetailsCard customer={customer} actions={actions} />
 
                 {viewOnly && (
-                    <div className="mb-4 rounded-xl border border-slate-200 p-4 text-sm">
-                        <p className="text-slate-500">Today's call outcome</p>
-                        <span className="inline-block mt-2 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
-                            {callOutcome || "—"}
-                        </span>
+                    <div className="mb-4 rounded-2xl border border-slate-200 p-4">
+                        <p className="mb-3 text-[11px] font-bold uppercase tracking-wider text-blue-600">
+                            Call history ({calls.length})
+                        </p>
+
+                        {calls.length === 0 ? (
+                            <p className="text-sm text-slate-400">No calls recorded.</p>
+                        ) : (
+                            <div className="space-y-3">
+                                {calls.map(call => (
+                                    <div
+                                        key={call.id}
+                                        className="rounded-xl border border-slate-200 p-3"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                                                {call.outcome}
+                                            </span>
+
+                                            <span className="text-xs text-slate-400">
+                                                {new Date(call.date).toLocaleString(undefined, {
+                                                    day: "numeric",
+                                                    month: "short",
+                                                    year: "numeric",
+                                                    hour: "numeric",
+                                                    minute: "2-digit"
+                                                })}
+                                            </span>
+                                        </div>
+
+                                        {call.notes && (
+                                            <div className="mt-2 text-sm">
+                                                <FormattedCallNotes notes={call.notes} />
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -2959,7 +2995,10 @@ function CustomerTable({
                     {[...customers]
                         .sort((a, b) => b.propensity - a.propensity)
                         .map(customer => {
-                            const todayCall = todaysCallOf(callLogs, customer.id);
+                            // Today tab: today's call. Done tab: the latest call ever recorded.
+                            const todayCall = viewOnly
+                                ? callsOfCustomer(callLogs, customer.id)[0] || null
+                                : todaysCallOf(callLogs, customer.id);
 
                             return (
                                 <tr
@@ -3028,7 +3067,7 @@ function CustomerTable({
                                             <button
                                                 type="button"
                                                 onClick={() => setViewCustomer(customer)}
-                                                className="h-9 px-4 rounded-lg bg-blue-600 text-white text-xs font-semibold whitespace-nowrap hover:bg-blue-700 transition-colors"
+                                                className="brand-gradient text-white px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap hover:opacity-90 transition-opacity"
                                             >
                                                 View details
                                             </button>
@@ -3047,9 +3086,7 @@ function CustomerTable({
                     customer={viewCustomer}
                     underReview={isUnderManagerReview(viewCustomer.id)}
                     viewOnly={viewOnly}
-                    callOutcome={
-                        todaysCallOf(callLogs, viewCustomer.id)?.outcome || ""
-                    }
+                    calls={callsOfCustomer(callLogs, viewCustomer.id)}
                     onClose={() => setViewCustomer(null)}
                     onCall={callFromView}
                     onSms={() => setSmsCustomer(viewCustomer)}
@@ -4280,27 +4317,6 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
                 ))}
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4">
-                {categories.map(category => (
-                    <div
-                        key={category}
-                        className="bg-white p-5 rounded-2xl card-shadow"
-                    >
-                        <p className="text-sm text-slate-500">
-                            {category}
-                        </p>
-
-                        <p className="text-3xl font-bold mt-2">
-                            {
-                                myItems.filter(
-                                    item => getCategory(item) === category
-                                ).length
-                            }
-                        </p>
-                    </div>
-                ))}
-            </div>
-
             {message && (
                 <div className="bg-blue-50 text-blue-700 p-3 rounded-xl text-sm">
                     {message}
@@ -5098,7 +5114,8 @@ function CallModal({
                 `${previous} This customer has now asked to reschedule more than 3 times, so a reassignment request was sent to the Manager. The customer has NOT been transferred automatically.`
             );
         }
-        setStep("done");
+        // Answered call: next, save the transcript for AI Call Recap.
+        setStep(outcome === "No Answer" ? "done" : "transcript");
     }
 
     return (
@@ -5190,30 +5207,20 @@ function CallModal({
                                 {step === "mode" && (
                     <>
                         <p className="font-semibold text-slate-900 mb-1">
-                            Would you like AI Live Assist during the call, or an AI Call Recap?
+                            Would you like AI Live Assist during this call?
                         </p>
 
                         <p className="text-sm text-slate-500 mb-4">
-                            Live Assist helps you while you talk. Call Recap summarises the conversation.
+                            Live Assist helps you while you talk to the customer.
                         </p>
 
-                        <div className="grid grid-cols-2 gap-3">
-                            <button
-                                type="button"
-                                onClick={() => setStep("live")}
-                                className="brand-gradient text-white p-3 rounded-lg font-medium"
-                            >
-                                AI Live Assist
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => setStep("recap")}
-                                className="bg-blue-50 text-blue-700 border border-blue-200 p-3 rounded-lg font-medium"
-                            >
-                                AI Call Recap
-                            </button>
-                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setStep("live")}
+                            className="w-full brand-gradient text-white p-3 rounded-lg font-medium"
+                        >
+                            Yes, use AI Live Assist
+                        </button>
 
                         <button
                             type="button"
@@ -5239,19 +5246,28 @@ function CallModal({
                     </>
                 )}
 
-                {step === "recap" && (
+                {step === "transcript" && (
                     <>
+                        <p className="font-semibold text-slate-900 mb-1">
+                            Save the call transcript
+                        </p>
+
+                        <p className="text-sm text-slate-500 mb-4">
+                            Paste the transcript of this call. AI Call Recap will summarise it and save it.
+                        </p>
+
                         <AIAssistant2 customers={[customer]} user={user} />
 
                         <button
                             type="button"
-                            onClick={() => setStep("form")}
-                            className="w-full mt-5 brand-gradient text-white p-3 rounded-lg"
+                            onClick={() => setStep("done")}
+                            className="w-full mt-5 border border-slate-300 text-slate-700 p-3 rounded-lg font-medium"
                         >
-                            Continue to call result
+                            Finish
                         </button>
                     </>
                 )}
+
                 {step === "form" && (
                     <form onSubmit={saveCall}>
                         <label className="block mb-2 font-medium">
