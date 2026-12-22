@@ -2993,17 +2993,15 @@ function CustomerTable({
                     Customer Priority List
                 </h3>
 
-                <span className="text-sm text-blue-600">
-                    Highest propensity first
-                </span>
             </div>
 
             {/* Scrolls sideways only on very narrow screens; on desktop it always fits */}
             <div className="overflow-x-auto rounded-xl border border-slate-100">
-            <table className="w-full table-fixed text-sm text-left min-w-[860px]">
+            <table className="w-full table-fixed text-sm text-left min-w-[980px]">
                 <thead>
                     <tr className="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider border-b border-slate-200">
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Customer</th>
+                        <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Product</th>
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Propensity</th>
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap">Preferred Time</th>
                         <th className="px-3 py-3.5 font-semibold whitespace-nowrap text-center">Call Outcome</th>
@@ -3034,6 +3032,16 @@ function CustomerTable({
                                             title={customer.name}
                                         >
                                             {customer.name}
+                                        </span>
+                                    </td>
+
+                                    {/* PRODUCT */}
+                                    <td className="px-3 py-3.5 align-middle">
+                                        <span
+                                            className="block text-slate-700 truncate"
+                                            title={customer.product_interest || ""}
+                                        >
+                                            {customer.product_interest || "—"}
                                         </span>
                                     </td>
 
@@ -3889,11 +3897,11 @@ function LeavePanel({ user }) {
     }
 
     return (
-        <div className="space-y-6">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
 
             <form
                 onSubmit={submitLeave}
-                className="bg-white p-7 rounded-2xl max-w-xl card-shadow"
+                className="bg-white p-7 rounded-2xl card-shadow"
             >
                 <h2 className="text-2xl font-bold text-slate-900 mb-5">
                     Apply for Leave
@@ -3945,7 +3953,7 @@ function LeavePanel({ user }) {
                 )}
             </form>
 
-            <div className="bg-white p-6 rounded-2xl card-shadow">
+            <div className="bg-white p-6 rounded-2xl card-shadow flex flex-col h-[70vh] min-h-[420px]">
 
                 <div className="flex justify-between items-center mb-5">
                     <h2 className="text-2xl font-bold text-slate-900">
@@ -3966,7 +3974,7 @@ function LeavePanel({ user }) {
                         You have not submitted any leave requests.
                     </p>
                 ) : (
-                    <div className="space-y-4">
+                    <div className="space-y-4 overflow-y-auto flex-1 pr-1">
 
                         {[...history].reverse().map(request => (
                             <div
