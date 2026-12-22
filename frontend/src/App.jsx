@@ -10,7 +10,7 @@ import {
     isFinishedCustomer,
     limitMessage
 } from "./dailyQuota";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import loginLock from "./assets/login-lock.jpeg";
 import {
     scanAllocations,
@@ -86,7 +86,6 @@ import {
     Lock,
     Eye,
     EyeOff,
-    ChevronDown,
     ChevronRight,
     Zap,
     Target,
@@ -850,7 +849,6 @@ function CallbackRescheduleModal({ item, user, onClose, onSaved }) {
 
 function CallbackDetails({ item }) {
     const [now, setNow] = useState(() => new Date());
-    const [showHistory, setShowHistory] = useState(false);
 
     // Keep the status chip fresh (Pending -> Upcoming -> Due Now).
     useEffect(() => {
@@ -883,9 +881,6 @@ function CallbackDetails({ item }) {
             : count === 2
             ? "bg-yellow-100 text-yellow-700"
             : "bg-red-100 text-red-700";
-
-    // Number the customer reschedules in order: 1, 2, 3 ...
-    let rescheduleNumber = 0;
 
     return (
         <div className="mt-4 border-t pt-4 space-y-3">
@@ -939,57 +934,10 @@ function CallbackDetails({ item }) {
 
             {history.length > 0 && (
                 <div>
-                    <button
-                        type="button"
-                        onClick={() => setShowHistory(v => !v)}
-                        className="text-sm text-blue-600 hover:underline"
-                    >
-                        {showHistory ? "Hide" : "View"} callback history (
-                        {history.length})
-                    </button>
-
-                    {showHistory && (
-                        <ol className="mt-3 space-y-3 border-l-2 border-slate-200 pl-4 cb-fade-in">
-                            {history.map((entry, index) => {
-                                let label = "Original schedule";
-
-                                if (entry.type === "Customer Reschedule") {
-                                    rescheduleNumber += 1;
-                                    label = `Customer reschedule ${rescheduleNumber}`;
-                                } else if (entry.type === "Internal Change") {
-                                    label = "Internal schedule change (not counted)";
-                                }
-
-                                return (
-                                    <li key={index} className="text-sm">
-                                        <p className="font-semibold text-slate-800">
-                                            {label}
-                                        </p>
-
-                                        {entry.previousDueAt && (
-                                            <p className="text-slate-500">
-                                                Previous:{" "}
-                                                {formatCallbackTime(entry.previousDueAt)}
-                                            </p>
-                                        )}
-
-                                        <p className="text-slate-600">
-                                            {entry.previousDueAt ? "New" : "Scheduled"}:{" "}
-                                            {formatCallbackTime(entry.dueAt)}
-                                        </p>
-
-                                        <p className="text-slate-600 break-words">
-                                            Reason: {entry.reason || "—"}
-                                        </p>
-
-                                        <p className="text-xs text-slate-400">
-                                            Recorded {formatCallbackTime(entry.recordedAt)}
-                                        </p>
-                                    </li>
-                                );
-                            })}
-                        </ol>
-                    )}
+                    <p className="mb-2 text-sm font-medium text-slate-700">
+                        Callback history ({history.length})
+                    </p>
+                    <CallbackHistoryList history={history} />
                 </div>
             )}
         </div>
@@ -1298,69 +1246,147 @@ function rejectCallbackReassignment(requestId, reason, manager) {
 }
 
 // Read-only list of the callback history, used inside the Manager cards.
+// One button per schedule change. Only the clicked one shows its details.
 function CallbackHistoryList({ history }) {
+    const [picked, setPicked] = useState(null); // index, null = nothing opened yet
+    const detailsRef = useRef(null);
     const entries = asArray(history);
+
+    // The details open under the buttons; scroll the popup so they are visible.
+    useEffect(() => {
+        if (picked !== null) {
+            detailsRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+    }, [picked]);
 
     if (entries.length === 0) {
         return <p className="text-sm text-slate-500">No history recorded.</p>;
     }
 
-    let rescheduleNumber = 0;
+    const entry = picked === null ? null : entries[picked];
+
+    // Number the customer reschedules in order: 1, 2, 3 ...
+    const eventName = index => {
+        const type = entries[index].type;
+        if (type === "Internal Change") return "Internal schedule change (not counted)";
+        if (type !== "Customer Reschedule") return "Original schedule";
+        const number = entries
+            .slice(0, index + 1)
+            .filter(item => item.type === "Customer Reschedule").length;
+        return `Customer reschedule ${number}`;
+    };
 
     return (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-            <table className="w-full text-sm text-left min-w-[520px]">
-                <thead className="bg-slate-50 text-slate-500">
-                    <tr>
-                        <th className="p-3">Event</th>
-                        <th className="p-3">Previous Time</th>
-                        <th className="p-3">New / Scheduled Time</th>
-                        <th className="p-3">Reason</th>
-                    </tr>
-                </thead>
+        <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+                {entries.map((item, index) => (
+                    <button
+                        key={index}
+                        type="button"
+                        aria-pressed={picked === index}
+                        onClick={() => setPicked(picked === index ? null : index)}
+                        className={`rounded-xl border px-4 py-2 text-left transition-colors ${
+                            picked === index
+                                ? "border-blue-600 bg-blue-600 text-white"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-blue-300"
+                        }`}
+                    >
+                        <span className="block text-sm font-semibold">History {index + 1}</span>
+                        <span className={`block text-xs ${picked === index ? "text-blue-100" : "text-slate-500"}`}>
+                            {formatCallbackTime(item.dueAt)}
+                        </span>
+                    </button>
+                ))}
+            </div>
 
-                <tbody>
-                    {entries.map((entry, index) => {
-                        let label = "Original schedule";
+            {entry ? (
+                <dl ref={detailsRef} className="scroll-mb-4 rounded-xl border border-slate-200 bg-white text-sm divide-y divide-slate-100">
+                    {[
+                        ["Event", eventName(picked)],
+                        ["Previous time", entry.previousDueAt ? formatCallbackTime(entry.previousDueAt) : "—"],
+                        [entry.previousDueAt ? "New time" : "Scheduled time", formatCallbackTime(entry.dueAt)],
+                        ["Reason", entry.reason || "—"],
+                        ...(entry.recordedAt ? [["Recorded on", formatCallbackTime(entry.recordedAt)]] : [])
+                    ].map(([label, value]) => (
+                        <div key={label} className="flex gap-4 px-4 py-2.5">
+                            <dt className="w-32 shrink-0 text-slate-500">{label}</dt>
+                            <dd className="min-w-0 break-words font-medium text-slate-800">{value}</dd>
+                        </div>
+                    ))}
+                </dl>
+            ) : (
+                <p className="text-sm text-slate-500">Click a history to see its details.</p>
+            )}
+        </div>
+    );
+}
 
-                        if (entry.type === "Customer Reschedule") {
-                            rescheduleNumber += 1;
-                            label = `Customer reschedule ${rescheduleNumber}`;
-                        } else if (entry.type === "Internal Change") {
-                            label = "Internal schedule change (not counted)";
-                        }
+// View popup: customer details (same card as Customer Management), then the callback history.
+function ReassignmentViewModal({ request, requests, onSelect, onClose }) {
+    const customer =
+        asArray(getData("crm_customers")).find(
+            c => String(c.id) === String(request.customerId)
+        ) || {
+            // The customer may have been removed since; show what the request saved.
+            name: request.customerName || "Customer",
+            propensity: request.propensity
+        };
 
-                        return (
-                            <tr key={index} className="border-t border-slate-100 align-top">
-                                <td className="p-3 font-semibold text-slate-800">
-                                    {label}
-                                </td>
+    return (
+        <div
+            className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+            onClick={onClose}
+        >
+            <div
+                className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4"
+                onClick={e => e.stopPropagation()}
+            >
+                <CustomerDetailsCard customer={customer} />
 
-                                <td className="p-3 text-slate-600 whitespace-nowrap">
-                                    {entry.previousDueAt
-                                        ? formatCallbackTime(entry.previousDueAt)
-                                        : "—"}
-                                </td>
+                <div className="mb-4 space-y-4 rounded-2xl border border-slate-200 p-4">
+                    <HistoryTabs
+                        items={requests}
+                        selected={request}
+                        onSelect={onSelect}
+                        dateOf={item => item.createdAt}
+                        label="Request"
+                    />
 
-                                <td className="p-3 text-slate-600 whitespace-nowrap">
-                                    {formatCallbackTime(entry.dueAt)}
-                                </td>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
+                        Callback history ({asArray(request.callbackHistory).length})
+                    </p>
 
-                                <td className="p-3 text-slate-600 break-words">
-                                    {entry.reason || "—"}
-                                </td>
-                            </tr>
-                        );
-                    })}
-                </tbody>
-            </table>
+                    <CallbackHistoryList key={request.id} history={request.callbackHistory} />
+
+                    {request.status === "Approved" && (
+                        <div className="rounded-xl bg-green-50 border border-green-200 p-3 text-sm text-green-800">
+                            Approved by {request.approvedByName || request.approvedBy} on{" "}
+                            {formatCallbackTime(request.approvedAt)}. Moved from{" "}
+                            <b>{repLabel(request.previousSalesId)}</b> to{" "}
+                            <b>{repLabel(request.newSalesId)}</b>.
+                        </div>
+                    )}
+
+                    {request.status === "Rejected" && (
+                        <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800 break-words">
+                            Rejected by {request.rejectedByName || request.rejectedBy} on{" "}
+                            {formatCallbackTime(request.rejectedAt)}. Reason:{" "}
+                            {request.rejectionReason}
+                        </div>
+                    )}
+                </div>
+
+                <button type="button" onClick={onClose} className="w-full text-slate-500 p-2">
+                    Close
+                </button>
+            </div>
         </div>
     );
 }
 
 // One compact table row. The details panel is shown OUTSIDE the table
 // (see ReassignmentTable) so the table never has to scroll sideways.
-function ReassignmentRow({ request, historyCount = 1, isOpen, viewing, onView, onApprove, onReject }) {
+function ReassignmentRow({ request, historyCount = 1, isOpen, onView, onApprove, onReject }) {
     const customer =
         asArray(getData("crm_customers")).find(
             c => String(c.id) === String(request.customerId)
@@ -1417,7 +1443,7 @@ function ReassignmentRow({ request, historyCount = 1, isOpen, viewing, onView, o
                             {request.customerId}
                         </p>
                         {historyCount > 1 && (
-                            <p className="text-xs text-slate-500">{historyCount} histories</p>
+                            <p className="text-xs text-slate-500">{historyCount} requests</p>
                         )}
                     </div>
                 </div>
@@ -1464,11 +1490,11 @@ function ReassignmentRow({ request, historyCount = 1, isOpen, viewing, onView, o
                         onClick={onView}
                         className="flex items-center gap-1 bg-sky-100 text-sky-700 px-2.5 py-1.5 rounded-lg text-xs font-semibold"
                     >
-                        {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                        {isOpen ? "Hide" : "View"}
+                        <Eye size={13} />
+                        View
                     </button>
 
-                    {isPending && !viewing && (
+                    {isPending && (
                         <>
                             <button
                                 type="button"
@@ -1496,7 +1522,6 @@ function ReassignmentRow({ request, historyCount = 1, isOpen, viewing, onView, o
 // Full-width details panel for the selected request (not inside the table).
 function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode }) {
     const [mode, setMode] = useState(initialMode || null); // null | "approve" | "reject"
-    const viewOnly = !initialMode; // View: callback details only
     const [targetRep, setTargetRep] = useState("");
     const [rejectReason, setRejectReason] = useState("");
     const [error, setError] = useState("");
@@ -1558,7 +1583,7 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
                         </span>
                     </p>
                     <p className="text-xs text-slate-500">
-                        {viewOnly ? "Callback details" : initialMode === "approve" ? "Approve request" : "Reject request"}
+                        {initialMode === "approve" ? "Approve request" : "Reject request"}
                     </p>
                 </div>
 
@@ -1573,32 +1598,6 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
             </div>
 
             <div className="p-5 space-y-5">
-
-                {viewOnly && (
-                    <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-800 mb-2">
-                            Callback details ({asArray(request.callbackHistory).length})
-                        </p>
-                        <CallbackHistoryList history={request.callbackHistory} />
-                    </div>
-                )}
-
-                {viewOnly && request.status === "Approved" && (
-                    <div className="rounded-xl bg-green-50 border border-green-200 p-3 text-sm text-green-800">
-                        Approved by {request.approvedByName || request.approvedBy} on{" "}
-                        {formatCallbackTime(request.approvedAt)}. Moved from{" "}
-                        <b>{repLabel(request.previousSalesId)}</b> to{" "}
-                        <b>{repLabel(request.newSalesId)}</b>.
-                    </div>
-                )}
-
-                {viewOnly && request.status === "Rejected" && (
-                    <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800 break-words">
-                        Rejected by {request.rejectedByName || request.rejectedBy} on{" "}
-                        {formatCallbackTime(request.rejectedAt)}. Reason:{" "}
-                        {request.rejectionReason}
-                    </div>
-                )}
 
                 {isPending && mode === "approve" && (
                     <div className="border border-green-200 bg-green-50/40 rounded-xl p-4 space-y-3 cb-fade-in">
@@ -1702,16 +1701,10 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
 }
 
 function ReassignmentTable({ requests, manager, onChanged }) {
-    // { id, mode, nonce } - nonce makes the panel reset on every click.
+    // Approve / Reject panel: { id, mode, nonce } - nonce makes it reset on every click.
     const [open, setOpen] = useState(null);
-
-    function view(request) {
-        setOpen(prev =>
-            prev && prev.id === request.id && prev.mode === null
-                ? null
-                : { id: request.id, mode: null, nonce: Date.now() }
-        );
-    }
+    // Request shown in the View popup
+    const [viewId, setViewId] = useState(null);
 
     function act(request, mode) {
         setOpen({ id: request.id, mode, nonce: Date.now() });
@@ -1723,6 +1716,8 @@ function ReassignmentTable({ requests, manager, onChanged }) {
         nameOf: request => request.customerName,
         dateOf: request => request.createdAt
     });
+
+    const viewGroup = customerGroups.find(group => group.items.some(item => item.id === viewId));
 
     return (
         <div className="space-y-4">
@@ -1767,8 +1762,7 @@ function ReassignmentTable({ requests, manager, onChanged }) {
                                         request={request}
                                         historyCount={group.items.length}
                                         isOpen={isOpen}
-                                        viewing={isOpen && open.mode === null}
-                                        onView={() => view(request)}
+                                        onView={() => setViewId(request.id)}
                                         onApprove={() => act(request, "approve")}
                                         onReject={() => act(request, "reject")}
                                     />
@@ -1776,13 +1770,6 @@ function ReassignmentTable({ requests, manager, onChanged }) {
                                     {isOpen && (
                                         <tr className="border-t border-slate-100 bg-slate-50">
                                             <td colSpan={9} className="p-4">
-                                                <HistoryTabs
-                                                    items={group.items}
-                                                    selected={request}
-                                                    onSelect={item => setOpen({ id: item.id, mode: null, nonce: Date.now() })}
-                                                    dateOf={item => item.createdAt}
-                                                    className="mb-4"
-                                                />
                                                 <ReassignmentDetails
                                                     key={`${request.id}-${open.nonce}`}
                                                     request={request}
@@ -1802,6 +1789,15 @@ function ReassignmentTable({ requests, manager, onChanged }) {
                     </tbody>
                 </table>
             </div>
+
+            {viewGroup && (
+                <ReassignmentViewModal
+                    request={viewGroup.items.find(item => item.id === viewId)}
+                    requests={viewGroup.items}
+                    onSelect={item => setViewId(item.id)}
+                    onClose={() => setViewId(null)}
+                />
+            )}
 
         </div>
     );
