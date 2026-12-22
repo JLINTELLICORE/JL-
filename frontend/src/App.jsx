@@ -7005,12 +7005,20 @@ function AIHistoryPage() {
     const newestFirst = [...history].sort(
         (a, b) => (new Date(b.date).getTime() || 0) - (new Date(a.date).getTime() || 0)
     );
+    // An ID that is no longer in the customer list (customers were re-imported) cannot
+    // tell people apart, so those records are matched by name instead.
+    const currentIds = new Set((getData("crm_customers") || []).map(c => String(c.id)));
     const allGroups = groupByCustomer(newestFirst, {
-        idOf: item => item.customerId,
+        idOf: item => currentIds.has(String(item.customerId)) ? item.customerId : undefined,
         nameOf: item => item.customer,
         dateOf: item => item.date
     });
     const customerGroups = allGroups.filter(group => group.items.some(matchesSearch));
+
+    // Two different customers with the same name: show their IDs so the rows make sense.
+    const nameOfGroup = group => String(group.items[0].customer || "").trim().toLowerCase();
+    const sharesName = group =>
+        allGroups.filter(other => nameOfGroup(other) === nameOfGroup(group)).length > 1;
 
     const formatDate = (date) => {
         if (!date) return "Date unavailable";
@@ -7132,7 +7140,7 @@ function AIHistoryPage() {
                                 AI Conversation History
                             </h2>
                             <p className="mt-1 text-sm text-indigo-100">
-                                Review saved customer conversations and AI insights
+                                One row per customer. Click View to open each history
                             </p>
                         </div>
                     </div>
@@ -7217,6 +7225,11 @@ function AIHistoryPage() {
                                                             <span className="block font-semibold text-slate-900">
                                                                 {item.customer || "Unknown Customer"}
                                                             </span>
+                                                            {sharesName(group) && (
+                                                                <span className="block text-xs text-slate-500">
+                                                                    Customer ID: {item.customerId || "not saved"}
+                                                                </span>
+                                                            )}
                                                             {group.items.length > 1 && (
                                                                 <span className="block text-xs text-slate-500">
                                                                     {group.items.length} histories, latest shown
