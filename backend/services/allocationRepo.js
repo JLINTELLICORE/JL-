@@ -77,7 +77,7 @@ function makeRepo(prisma) {
             return [...ids];
         },
 
-            async getCustomers() {
+                    async getCustomers() {
             const rows = await db.customer.findMany({
                 select: {
                     id: true, name: true, assignedToId: true, propensityScore: true, status: true,
@@ -85,6 +85,13 @@ function makeRepo(prisma) {
                     details: true
                 }
             });
+            // Which REPs have called each customer (used to keep a customer with the cover REP that called it).
+            const calls = await db.callLog.findMany({ select: { customerId: true, salesRepId: true } });
+            const calledBy = new Map();
+            for (const call of calls) {
+                if (!calledBy.has(call.customerId)) calledBy.set(call.customerId, new Set());
+                calledBy.get(call.customerId).add(call.salesRepId);
+            }
             return rows.map((c) => ({
                 id: c.id,
                 name: c.name,
@@ -96,7 +103,8 @@ function makeRepo(prisma) {
                 lockedById: c.lockedById,
                 createdAt: c.createdAt,
                 // Product the customer was imported with (used by product routing).
-                product: (c.details && c.details.product_interest) || null
+                product: (c.details && c.details.product_interest) || null,
+                calledBy: [...(calledBy.get(c.id) || [])]
             }));
         },
 

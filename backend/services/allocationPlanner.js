@@ -5,7 +5,7 @@
 // output through the planner again produces ZERO moves (idempotent).
 //
 // Customer shape expected by the planner:
-//   { id, assignedTo: repId|null, score: number, status, isCallback, isLocked, createdAt, product }
+//   { id, assignedTo: repId|null, score: number, status, isCallback, isLocked, createdAt, product, calledBy }
 //
 // PRODUCT ROUTING (config/productRoutes.js)
 //   * Primary REP(s) available -> only the available primary REP(s) receive the product's customers.
@@ -76,16 +76,30 @@ function allowedReps(c, avail, routes) {
     return avail.filter((r) => holders.includes(r));
 }
 
+// LEAVE RULE: one shared budget per REP. A cover REP's cards and its own FD come from the same
+// pool of 30, ranked together by propensity.
+function budgetKey(c, rep, routes) {
+    return rep;
+}
+
+// LEAVE RULE: a cover REP that called this customer and still holds it keeps it while it is available.
+function pinnedRep(c, avail, routes) {
+    const route = routeFor(c, routes);
+    if (!route) return null;
+    const callers = Array.isArray(c.calledBy) ? c.calledBy : [];
+    return callers.find((r) => r === c.assignedTo && avail.includes(r) && route.cover.includes(r) && !route.primary.includes(r)) || null;
+}
+
 /**
  * @param {object}   input
  * @param {object[]} input.customers
- * @param {string[]} input.reps               all REP ids, in priority order e.g. ["S001","S002","S003","S004"]
+ * @param {string[]} input.reps               all REP ids, in priority order e.g. ["S001","S002","S003"]
  * @param {string[]} input.availableReps      reps NOT on approved leave today
  * @param {number}   input.threshold          customers per available REP
  * @param {string[]|null} input.previousAvailable  availability used by the previous run (null = first run)
  * @param {string[]|null} input.previousKnown      REPs that existed at the previous run (null = all known).
  *                                                 A REP added since then does not trigger a re-deal.
- * @param {object}   input.routes             { "Product name": { primary: [repIds], cover: [repIds] } }
+ * @param {object}   input.routes             { "Product name": "REP id" }
  */
 function planAllocation({
     customers,
@@ -133,49 +147,84 @@ function planAllocation({
     const target = new Map(eligible.map((c) => [c.id, null]));
 
     if (avail.length) {
-        const free = Object.fromEntries(avail.map((r) => [r, cap]));
+        const free = {};
         const allowed = (c) => allowedReps(c, avail, routes);
+        // LEAVE RULE: a cover REP's cards and its own FD share one pool of `cap` (30), ranked by propensity.
+        // A cover REP keeps the customers it has already called, while it is available.
+        const slot = (c, rep) => budgetKey(c, rep, routes);
+        const left = (c, rep) => (slot(c, rep) in free ? free[slot(c, rep)] : cap);
+        const take = (c, rep) => { free[slot(c, rep)] = left(c, rep) - 1; };
+        const pinnedTo = (c) => pinnedRep(c, avail, routes);
 
         if (transition) {
             // Availability changed (or first run): strict ranking.
-            // Best customer goes to the first available REP that may take it and still has room.
+            // Pinned customers first, then best customer goes to the first allowed REP with room.
             for (const c of rank) {
-                const rep = allowed(c).find((r) => free[r] > 0);
+                const pin = pinnedTo(c);
+                if (pin && left(c, pin) > 0) {
+                    target.set(c.id, pin);
+                    take(c, pin);
+                }
+            }
+            for (const c of rank) {
+                if (target.get(c.id)) continue;
+                const rep = allowed(c).find((r) => left(c, r) > 0);
                 if (rep) {
                     target.set(c.id, rep);
-                    free[rep] -= 1;
+                    take(c, rep);
                 }
             }
         } else {
             // Stable day: nobody is moved unless they must be.
             // The pool = who would be placed by the strict ranking (each REP's top `cap`
             // of the customers it may take). Customers outside the pool are released.
-            const strictFree = Object.fromEntries(avail.map((r) => [r, cap]));
+            const strictFree = {};
+            const strictLeft = (c, r) => (slot(c, r) in strictFree ? strictFree[slot(c, r)] : cap);
             const pool = new Set();
             for (const c of rank) {
-                const rep = allowed(c).find((r) => strictFree[r] > 0);
+                const pin = pinnedTo(c);
+                if (pin && strictLeft(c, pin) > 0) {
+                    pool.add(c.id);
+                    strictFree[slot(c, pin)] = strictLeft(c, pin) - 1;
+                }
+            }
+            for (const c of rank) {
+                if (pool.has(c.id)) continue;
+                const rep = allowed(c).find((r) => strictLeft(c, r) > 0);
                 if (rep) {
                     pool.add(c.id);
-                    strictFree[rep] -= 1;
+                    strictFree[slot(c, rep)] = strictLeft(c, rep) - 1;
                 }
             }
 
             const placed = new Set();
+            // 1. Pinned customers stay with the cover REP that called them.
             for (const c of rank) {
                 if (!pool.has(c.id)) continue;
-                if (avail.includes(c.assignedTo) && allowed(c).includes(c.assignedTo) && free[c.assignedTo] > 0) {
-                    target.set(c.id, c.assignedTo);
-                    free[c.assignedTo] -= 1;
+                const pin = pinnedTo(c);
+                if (pin && left(c, pin) > 0) {
+                    target.set(c.id, pin);
+                    take(c, pin);
                     placed.add(c.id);
                 }
             }
+            // 2. Customers keep their current REP while it is allowed and has room.
             for (const c of rank) {
                 if (!pool.has(c.id) || placed.has(c.id)) continue;
-                const candidates = allowed(c).filter((r) => free[r] > 0);
+                if (avail.includes(c.assignedTo) && allowed(c).includes(c.assignedTo) && left(c, c.assignedTo) > 0) {
+                    target.set(c.id, c.assignedTo);
+                    take(c, c.assignedTo);
+                    placed.add(c.id);
+                }
+            }
+            // 3. Everyone else in the pool goes to the allowed REP with most room.
+            for (const c of rank) {
+                if (!pool.has(c.id) || placed.has(c.id)) continue;
+                const candidates = allowed(c).filter((r) => left(c, r) > 0);
                 if (!candidates.length) continue;
-                const rep = candidates.sort((a, b) => free[b] - free[a] || avail.indexOf(a) - avail.indexOf(b))[0];
+                const rep = candidates.sort((a, b) => left(c, b) - left(c, a) || avail.indexOf(a) - avail.indexOf(b))[0];
                 target.set(c.id, rep);
-                free[rep] -= 1;
+                take(c, rep);
             }
         }
     }
