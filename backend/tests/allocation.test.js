@@ -151,7 +151,7 @@ test("7. manually locked customers survive daily allocation (assigned and unassi
     await run(repo);
     assert.equal(repo.owner("LOCK_ASSIGNED"), "S001");
     assert.equal(repo.owner("LOCK_POOL"), null);
-    assert.equal(repo.ownedBy("S001").filter((c) => !c.isLocked).length, 30);
+    assert.equal(repo.ownedBy("S001").length, 30, "the locked customer counts towards the 30");
     repo.db.leave.add("S001");
     await run(repo, { now: DAY(1) });
     assert.equal(repo.owner("LOCK_ASSIGNED"), "S001", "locked stays even when owner is on leave");

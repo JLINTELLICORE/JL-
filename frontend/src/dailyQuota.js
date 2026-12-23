@@ -9,10 +9,30 @@ import API from "./api";
 
 export const DEFAULT_DAILY_LIMIT = 30;
 
+// Product rules from the server: { "Personal Loan": { primary: ["S001"], cover: ["S004"] }, ... }
+let routes = {};
+
+const holdersOf = r => [...(r?.primary || []), ...(r?.cover || [])];
+
+// Reps who may take a customer with this product. A product without a rule may go to anyone.
+export function allowedRepIds(product, allReps) {
+    const name = String(product || "").trim().toLowerCase();
+    const key = name && Object.keys(routes).find(k => k.toLowerCase() === name);
+    return key ? allReps.filter(id => holdersOf(routes[key]).includes(id)) : allReps;
+}
+
+// Short product names a rep handles, e.g. ["Card", "FD"].
+export function productsOfRep(repId) {
+    const short = p => (/loan$/i.test(p) ? "Loan" : /card$/i.test(p) ? "Card" : p === "Fixed Deposit" ? "FD" : p);
+    return [...new Set(Object.keys(routes).filter(p => holdersOf(routes[p]).includes(repId)).map(short))];
+}
+
 // { threshold, reps: [{ id, name, available, limit, covering, active }] }  or null if unreachable
 export async function fetchDailyLimits() {
     try {
-        return (await API.get("/daily-limit")).data;
+        const data = (await API.get("/daily-limit")).data;
+        if (data?.routes) routes = data.routes;
+        return data;
     } catch {
         return null;
     }

@@ -36,8 +36,12 @@ function isProtected(c) {
     return Boolean(c.isCallback) || Boolean(c.isLocked);
 }
 
+function isFinishedStatus(c) {
+    return INELIGIBLE_STATUSES.has(String(c.status || "").trim().toLowerCase());
+}
+
 function isEligible(c) {
-    return !isProtected(c) && !INELIGIBLE_STATUSES.has(String(c.status || "").trim().toLowerCase());
+    return !isProtected(c) && !isFinishedStatus(c);
 }
 
 // Daily call limit of ONE available rep: always `threshold` (30), even when a teammate is
@@ -57,9 +61,11 @@ function sameSet(a, b) {
 
 // The route of this customer's product: { primary: [repIds], cover: [repIds] }, or null when not routed.
 function routeFor(c, routes) {
-    const product = String(c.product || "").trim();
-    if (!product || !routes || !Object.prototype.hasOwnProperty.call(routes, product)) return null;
-    const r = routes[product] || {};
+    // Upper/lower case does not matter ("personal loan" = "Personal Loan").
+    const product = String(c.product || "").trim().toLowerCase();
+    const key = product && Object.keys(routes || {}).find((k) => k.toLowerCase() === product);
+    if (!key) return null;
+    const r = routes[key] || {};
     return { primary: r.primary || [], cover: r.cover || [] };
 }
 
@@ -74,6 +80,14 @@ function allowedReps(c, avail, routes) {
     if (primary.length) return primary;
     const holders = [...route.primary, ...route.cover];
     return avail.filter((r) => holders.includes(r));
+}
+
+// Every REP who handles this customer's product. A manager may move the customer only between these.
+// Product not routed -> any REP.
+function productHolders(c, reps, routes) {
+    const route = routeFor(c, routes);
+    if (!route) return reps;
+    return reps.filter((r) => route.primary.includes(r) || route.cover.includes(r));
 }
 
 // LEAVE RULE: one shared budget per REP. A cover REP's cards and its own FD come from the same
@@ -147,7 +161,13 @@ function planAllocation({
     const target = new Map(eligible.map((c) => [c.id, null]));
 
     if (avail.length) {
+        // Customers the manager moved by hand (locked) stay with their REP and use up part of
+        // that REP's daily limit, so moved + automatic customers together never exceed `cap`.
         const free = {};
+        for (const r of avail) {
+            const held = protectedCustomers.filter((c) => c.isLocked && c.assignedTo === r && !isFinishedStatus(c)).length;
+            free[r] = Math.max(0, cap - held);
+        }
         const allowed = (c) => allowedReps(c, avail, routes);
         // LEAVE RULE: a cover REP's cards and its own FD share one pool of `cap` (30), ranked by propensity.
         // A cover REP keeps the customers it has already called, while it is available.
@@ -178,7 +198,7 @@ function planAllocation({
             // Stable day: nobody is moved unless they must be.
             // The pool = who would be placed by the strict ranking (each REP's top `cap`
             // of the customers it may take). Customers outside the pool are released.
-            const strictFree = {};
+            const strictFree = { ...free };
             const strictLeft = (c, r) => (slot(c, r) in strictFree ? strictFree[slot(c, r)] : cap);
             const pool = new Set();
             for (const c of rank) {
@@ -283,5 +303,6 @@ module.exports = {
     repCapacity,
     routeFor,
     allowedReps,
+    productHolders,
     planAllocation
 };

@@ -5,7 +5,7 @@
 // Every public function runs inside ONE transaction that first takes a global
 // allocation lock, so two runs / a run and a manual edit can never interleave.
 
-const { planAllocation, priorityOf, repCapacity, INELIGIBLE_STATUSES, DEFAULT_THRESHOLD } = require("./allocationPlanner");
+const { planAllocation, priorityOf, repCapacity, productHolders, INELIGIBLE_STATUSES, DEFAULT_THRESHOLD } = require("./allocationPlanner");
 const { PRODUCT_ROUTES } = require("../config/productRoutes");
 class AllocationError extends Error {
     constructor(status, code, message, details) {
@@ -61,6 +61,19 @@ function isFinished(c) {
 // Customers a rep still has to work on (their daily call list size).
 function activeLoad(customers, repId) {
     return customers.filter((c) => c.assignedTo === repId && !isFinished(c)).length;
+}
+
+// Manual changes follow the product rule too: Loan 1<->4, Card 2<->3, Fixed Deposit 3<->4.
+function assertHandlesProduct(ctx, customers, repId) {
+    const wrong = customers.filter((c) => !productHolders(c, ctx.reps, PRODUCT_ROUTES).includes(repId));
+    if (!wrong.length) return;
+    const nameOf = (id) => ctx.repUsers.find((r) => r.id === id)?.name || id;
+    const allowed = productHolders(wrong[0], ctx.reps, PRODUCT_ROUTES).map(nameOf).join(" or ");
+    throw new AllocationError(
+        409, "PRODUCT_MISMATCH",
+        `${nameOf(repId)} does not handle ${wrong[0].product}. This customer can only be with ${allowed || "a representative who handles it"}.`,
+        { ids: wrong.map((c) => c.id), repId }
+    );
 }
 
 function toDay(now) {
@@ -143,6 +156,7 @@ async function transferCustomers(repo, { customerIds, toRepId = null, reason, lo
         if (target) {
             if (!ctx.reps.includes(target)) throw new AllocationError(400, "INVALID_REP", "Unknown sales representative.");
             if (ctx.onLeave.has(target)) throw new AllocationError(409, "REP_ON_LEAVE", "That representative is on approved leave today.");
+            assertHandlesProduct(ctx, ids.map((id) => byId.get(id)).filter((c) => (c.assignedTo || null) !== target), target);
 
             // Daily limit: a rep can only be given `threshold` customers per day (30),
             // also when a teammate is on leave.
@@ -279,6 +293,7 @@ async function reassignCallback(repo, { customerId, toRepId, requestId, reason, 
         if (!ctx.reps.includes(toRepId)) throw new AllocationError(400, "INVALID_REP", "Unknown sales representative.");
         if (ctx.onLeave.has(toRepId)) throw new AllocationError(409, "REP_ON_LEAVE", "That representative is on approved leave today.");
         if ((c.assignedTo || null) === toRepId) throw new AllocationError(400, "SAME_REP", "Choose a different sales representative.");
+        assertHandlesProduct(ctx, [c], toRepId);
         if (!isFinished(c)) {
     const limit = repCapacity({ reps: ctx.reps, availableReps: ctx.availableReps, threshold: ctx.setting.threshold });
     const current = activeLoad(ctx.customers, toRepId);
@@ -321,6 +336,7 @@ async function getDailyLimits(repo, { now = new Date() } = {}) {
         const limit = repCapacity({ reps: ctx.reps, availableReps: ctx.availableReps, threshold: ctx.setting.threshold });
         return {
             threshold: ctx.setting.threshold,
+            routes: PRODUCT_ROUTES, // which reps handle which product (used by the manager screens)
             reps: ctx.repUsers.map((r) => {
                 const available = !ctx.onLeave.has(r.id);
                 return {

@@ -1,14 +1,13 @@
 import LoginShowcase from "./components/LoginShowcase";
 import CustomerUploadCenter from "./components/upload/CustomerUploadCenter";
+import ProductAllocation from "./components/ProductAllocation";
 import API from "./api";
 import { loadFromDatabase, flushSync, refreshFromDatabase } from "./dataSync";
 import {
     fetchDailyLimits,
     limitFor,
     buildCallList,
-    activeLoad,
-    isFinishedCustomer,
-    limitMessage
+    allowedRepIds
 } from "./dailyQuota";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import loginLock from "./assets/login-lock.jpeg";
@@ -1094,13 +1093,13 @@ function isUnderManagerReview(customerId) {
             String(r.customerId) === String(customerId)
     );
 }
-// Reps who may receive the customer: not the current owner, and not on
-// approved leave today. Least-loaded rep comes first.
-function getEligibleReps(currentRepId) {
+// Reps who may receive the customer: they handle the customer's product, are not
+// the current owner, and are not on approved leave today. Least-loaded rep comes first.
+function getEligibleReps(currentRepId, product) {
     const requests = asArray(getData("crm_requests"));
     const customers = asArray(getData("crm_customers"));
 
-    return SALES_REPS
+    return allowedRepIds(product, SALES_REPS)
         .filter(
             rep =>
                 rep !== currentRepId &&
@@ -1135,7 +1134,7 @@ async function approveCallbackReassignment(requestId, newRepId, manager) {
     if (!newRepId || newRepId === fromRep || newRepId === request.currentSalesId) {
         return { ok: false, error: "Choose a different sales representative." };
     }
-    if (!getEligibleReps(fromRep).some(rep => rep.id === newRepId)) {
+    if (!getEligibleReps(fromRep, customer.product_interest).some(rep => rep.id === newRepId)) {
         return {
             ok: false,
             error: "That representative is not available (for example, on leave)."
@@ -1534,7 +1533,7 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
         ) || null;
 
     const currentOwner = customer ? customer.assignedTo : request.currentSalesId;
-    const eligible = getEligibleReps(currentOwner);
+    const eligible = getEligibleReps(currentOwner, customer?.product_interest);
     const isPending = request.status === "Pending";
 
     // Pre-select the least-loaded rep when opened straight into Approve.
@@ -1605,8 +1604,8 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
                     <div className="border border-green-200 bg-green-50/40 rounded-xl p-4 space-y-3 cb-fade-in">
                         {eligible.length === 0 ? (
                             <p className="text-sm text-red-700">
-                                No other sales representative is available right
-                                now (all others are on leave). Try again later or
+                                No other representative who handles this product
+                                is available right now (they are on leave). Try again later or
                                 reject the request.
                             </p>
                         ) : (
@@ -1991,7 +1990,7 @@ const menuItems = {
         
         { name: "Customer Management", icon: Users },
         { name: "Upload Customer Data", icon: Upload },
-        { name: "Customer Allocation", icon: Users },
+        { name: "Customers by Product", icon: Users },
         { name: "Sales Requests", icon: ClipboardList },
                 { name: "Callback Reassignments", icon: RefreshCw },
         { name: "Pipeline Requests", icon: Layers },
@@ -2401,9 +2400,9 @@ const todaysCustomers =
             return renderCustomers();
         }
 
-        if (active === "Customer Allocation") {
+        if (active === "Customers by Product") {
             return (
-                <AllocationPanel
+                <ProductAllocation
                     customers={customers}
                     limits={dailyLimits}
                     onRefresh={refreshCustomers}
@@ -3425,544 +3424,6 @@ function GenericPanel({ title, role }) {
     );
 }
 
-// ======================================
-// CUSTOMER ALLOCATION
-// ======================================
-
-
-
-function AllocationPanel({ customers, limits, onRefresh }) {
-    const [selectedRep, setSelectedRep] = useState("S001");
-    const [popup, setPopup] = useState("");
-
-    // Bottom-right message shown when the manager goes over the daily limit
-    const [limitToast, setLimitToast] = useState("");
-
-    useEffect(() => {
-        if (!limitToast) return undefined;
-        const timer = setTimeout(() => setLimitToast(""), 9000);
-        return () => clearTimeout(timer);
-    }, [limitToast]);
-
-    // Edit (change representative) dialog
-    const [editing, setEditing] = useState(null);      // the customer being edited
-    const [editTarget, setEditTarget] = useState("");  // new representative id
-    const [editReason, setEditReason] = useState("");
-    const [editLock, setEditLock] = useState(true);
-    const [editBusy, setEditBusy] = useState(false);
-    const [editError, setEditError] = useState("");
-
-    const salesReps = [
-        { id: "S001", name: "Sales Representative 1" },
-        { id: "S002", name: "Sales Representative 2" },
-        { id: "S003", name: "Sales Representative 3" },
-        { id: "S004", name: "Sales Representative 4" },
-
-    ];
-
-    // Customers already allocated to the selected representative
-   // Display only: highest propensity first
-const byPropensityDesc = (a, b) =>
-    (Number(b.propensity) || 0) - (Number(a.propensity) || 0);
-
-const todayPlan = buildCallList(
-    customers,
-    selectedRep,
-    limitFor(limits, selectedRep)
-);
-const allocatedCustomers = todayPlan.list;
-
-useEffect(() => {
-    const reload = async () => {
-        try {
-            await flushSync();
-            await refreshFromDatabase();
-            if (onRefresh) onRefresh();
-        } catch (e) {
-            console.error(e);
-        }
-    };
-
-    reload();
-    const timer = setInterval(reload, 30000);
-    return () => clearInterval(timer);
-}, []);
-
-const unallocatedCustomers = customers
-    .filter(customer => !customer.assignedTo)
-    .sort(byPropensityDesc);
-
-    function isOnApprovedLeave(salesId) {
-    const requests = getData("crm_requests");
-
-    // Use today's local date, not UTC date
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    return requests.some(request => {
-        if (
-            request.type !== "Leave" ||
-            request.status !== "Approved" ||
-            String(request.salesId) !== String(salesId)
-        ) {
-            return false;
-        }
-
-        if (!request.from || !request.to) {
-            return false;
-        }
-
-        const leaveFrom = new Date(request.from + "T00:00:00");
-        const leaveTo = new Date(request.to + "T23:59:59");
-
-        return today >= leaveFrom && today <= leaveTo;
-    });
-}
-
-    function openEdit(customer) {
-        const other = salesReps.find(rep => rep.id !== customer.assignedTo);
-
-        setEditing(customer);
-        setEditTarget(other ? other.id : "");
-        setEditReason("");
-        setEditLock(true);
-        setEditError("");
-    }
-
-    function closeEdit() {
-        if (editBusy) return;
-        setEditing(null);
-        setEditError("");
-    }
-
-    async function saveEdit() {
-        if (!editing || !editTarget) return;
-
-        if (!editReason.trim()) {
-            setEditError("Please enter a reason for changing the representative.");
-            return;
-        }
-
-        // Daily limit: the new rep may not go over 30 customers per day.
-        const limit = limitFor(limits, editTarget);
-        const load = activeLoad(customers, editTarget);
-
-        if (!isFinishedCustomer(editing) && load + 1 > limit) {
-            showLimitReached(editTarget, load, limit);
-            return;
-        }
-
-        setEditBusy(true);
-        setEditError("");
-
-        try {
-            // Make sure any pending browser -> database save has finished first.
-            await flushSync();
-
-            await API.post("/allocation-manager/transfer", {
-                customerIds: [String(editing.id)],
-                toRepId: editTarget,
-                reason: editReason.trim(),
-                lock: editLock
-            });
-
-            // Reload customers from the database so every screen shows the new owner.
-            await refreshFromDatabase();
-            if (onRefresh) onRefresh();
-
-            const fromName =
-                salesReps.find(r => r.id === editing.assignedTo)?.name || editing.assignedTo;
-            const toName =
-                salesReps.find(r => r.id === editTarget)?.name || editTarget;
-
-            setPopup(`${editing.name} moved from ${fromName} to ${toName}.`);
-            setEditing(null);
-        } catch (e) {
-            const data = e?.response?.data;
-
-            if (data?.code === "DAILY_LIMIT_REACHED") {
-                setLimitToast(data.message);
-            } else {
-                setEditError(
-                    data?.message ||
-                    e?.message ||
-                    "Could not change the representative."
-                );
-            }
-        } finally {
-            setEditBusy(false);
-        }
-    }
-
-    // Show the "daily limit" message in the bottom-right corner
-    function showLimitReached(repId, current, limit) {
-        const repName = salesReps.find(r => r.id === repId)?.name || repId;
-        setLimitToast(limitMessage(repName, current, limit));
-    }
-
-    async function allocateCustomer(customer) {
-        // Prevent duplicate allocation
-        if (customer.assignedTo) {
-            setPopup(
-                `${customer.name} is already allocated to ${
-                    salesReps.find(r => r.id === customer.assignedTo)?.name ||
-                    customer.assignedTo
-                }.`
-            );
-            return;
-        }
-
-        let targetRep = selectedRep;
-
-        // Check whether selected representative is on approved leave
-        if (isOnApprovedLeave(selectedRep)) {
-            const otherRep = salesReps.find(
-                rep => rep.id !== selectedRep
-            );
-
-            if (!otherRep || isOnApprovedLeave(otherRep.id)) {
-                setPopup("Both sales representatives are on approved leave. No allocation was made.");
-                return;
-            }
-
-            targetRep = otherRep.id;
-        }
-
-        // Daily limit: a rep can be given only 30 customers per day.
-        const limit = limitFor(limits, targetRep);
-        const load = activeLoad(customers, targetRep);
-
-        if (!isFinishedCustomer(customer) && load + 1 > limit) {
-            showLimitReached(targetRep, load, limit);
-            return;
-        }
-
-        try {
-            // Make sure any pending browser -> database save has finished first.
-            await flushSync();
-
-            // The server owns "who is assigned to whom", so the change is saved there
-            // (it also checks the daily limit again and writes the allocation history).
-            await API.post("/allocation-manager/transfer", {
-                customerIds: [String(customer.id)],
-                toRepId: targetRep,
-                reason: "Allocated by manager",
-                lock: true
-            });
-
-            await refreshFromDatabase();
-            if (onRefresh) onRefresh();
-
-            const assignedRep = salesReps.find(
-                rep => rep.id === targetRep
-            );
-
-            setPopup(
-                `${customer.name} successfully allocated to ${assignedRep?.name || targetRep}.`
-            );
-        } catch (e) {
-            const data = e?.response?.data;
-
-            if (data?.code === "DAILY_LIMIT_REACHED") {
-                setLimitToast(data.message);
-            } else {
-                setPopup(data?.message || e?.message || "Could not allocate the customer.");
-            }
-        }
-    }
-
-    return (
-        <div className="space-y-6">
-
-            <div className="bg-white rounded-2xl p-6 card-shadow">
-                <h2 className="text-2xl font-bold text-slate-900 mb-4">
-                    Customer Allocation
-                </h2>
-
-                <label className="block font-medium mb-2">
-                    Select Sales Representative
-                </label>
-
-                <select
-                    value={selectedRep}
-                    onChange={e => setSelectedRep(e.target.value)}
-                    className="border rounded-lg p-3 w-full sm:w-80"
-                >
-                    {salesReps.map(rep => (
-                        <option key={rep.id} value={rep.id}>
-                            {rep.name}
-                        </option>
-                    ))}
-                </select>
-
-                <p className="text-sm text-slate-500 mt-2">
-                    The customer lists below update when you change the representative.
-                </p>
-
-               <p className="text-sm text-slate-600 mt-3">
-    Customers to call today: <b>{todayPlan.remaining}</b>
-    {" · "}{todayPlan.called} of {todayPlan.total} called
-    {" · "}daily limit {limitFor(limits, selectedRep)}
-</p>
-            </div>
-
-            {/* ALREADY ALLOCATED CUSTOMERS */}
-            <div className="bg-white rounded-2xl p-6 card-shadow">
-                <div className="flex justify-between items-center mb-4">
-                    <h3 className="text-lg font-bold text-slate-900">
-                        Today's Customers.
-                    </h3>
-
-                    <span className="bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm">
-                        {allocatedCustomers.length}
-                    </span>
-                </div>
-
-                {allocatedCustomers.length === 0 ? (
-                    <p className="text-slate-500 py-4">
-                        No customers allocated to this representative yet.
-                    </p>
-                ) : (
-                    <div className="space-y-3">
-                        {allocatedCustomers.map(customer => (
-                            <div
-                                key={customer.id}
-                                className="border rounded-xl p-4 flex flex-wrap justify-between gap-3"
-                            >
-                                <div>
-                                    <p className="font-semibold">
-                                        {customer.name}
-                                    </p>
-                                    
-                                    <p className="text-sm text-slate-500">
-                                        Propensity: {customer.propensity || 0}%
-                                    </p>
-                                </div>
-
-                                <div className="flex items-center gap-2 h-fit">
-                                    <span className="bg-green-100 text-green-700 px-3 py-2 rounded-lg text-sm">
-                                        Allocated
-                                    </span>
-
-                                    <button
-                                        onClick={() => openEdit(customer)}
-                                        className="border border-slate-300 text-slate-700 hover:bg-slate-50 px-3 py-2 rounded-lg text-sm"
-                                    >
-                                        Edit
-                                    </button>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
-
-            {/* UNALLOCATED CUSTOMERS */}
-            <div className="bg-white rounded-2xl p-6 card-shadow">
-                <div className="flex justify-between items-center mb-4">
-                    <h3 className="text-lg font-bold text-slate-900">
-                        Unallocated Customers
-                    </h3>
-
-                    <span className="bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full text-sm">
-                        {unallocatedCustomers.length}
-                    </span>
-                </div>
-
-                {unallocatedCustomers.length === 0 ? (
-                    <p className="text-slate-500 py-4">
-                        All customers have been allocated.
-                    </p>
-                ) : (
-                    <div className="space-y-3">
-                        {unallocatedCustomers.map(customer => (
-                            <div
-                                key={customer.id}
-                                className="border rounded-xl p-4 flex flex-wrap justify-between items-center gap-3"
-                            >
-                                <div>
-                                    <p className="font-semibold">
-                                        {customer.name}
-                                    </p>
-                                    <p className="text-sm text-slate-500">
-                                        Propensity: {customer.propensity || 0}%
-                                    </p>
-                                </div>
-
-                                <button
-                                    onClick={() => allocateCustomer(customer)}
-                                    className="brand-gradient text-white px-4 py-2 rounded-lg"
-                                >
-                                    Allocate
-                                </button>
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
-
-            {/* EDIT: CHANGE REPRESENTATIVE */}
-            {editing && (
-                <div
-                    className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4"
-                    onClick={closeEdit}
-                >
-                    <div
-                        className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl"
-                        onClick={e => e.stopPropagation()}
-                    >
-                        <h3 className="text-lg font-bold text-slate-900 mb-1">
-                            Change Sales Representative
-                        </h3>
-
-                        <p className="text-sm text-slate-500 mb-4">
-                            {editing.name} · currently with{" "}
-                            <span className="font-medium text-slate-700">
-                                {salesReps.find(r => r.id === editing.assignedTo)?.name ||
-                                    editing.assignedTo}
-                            </span>
-                        </p>
-
-                        <label className="block text-sm font-medium mb-1">
-                            Move to
-                        </label>
-
-                        <select
-                            value={editTarget}
-                            onChange={e => setEditTarget(e.target.value)}
-                            className="border rounded-lg p-3 w-full mb-4"
-                        >
-                            {salesReps
-                                .filter(rep => rep.id !== editing.assignedTo)
-                                .map(rep => {
-                                    const onLeave = isOnApprovedLeave(rep.id);
-
-                                    return (
-                                        <option
-                                            key={rep.id}
-                                            value={rep.id}
-                                            disabled={onLeave}
-                                        >
-                                            {rep.name}{onLeave ? " (on leave)" : ""}
-                                        </option>
-                                    );
-                                })}
-                        </select>
-
-                        <label className="block text-sm font-medium mb-1">
-                            Reason (required)
-                        </label>
-
-                        <textarea
-                            value={editReason}
-                            onChange={e => setEditReason(e.target.value)}
-                            rows={3}
-                            placeholder="Why is this customer being moved?"
-                            className="border rounded-lg p-3 w-full mb-3"
-                        />
-
-                        <label className="flex items-start gap-2 text-sm text-slate-600 mb-4">
-                            <input
-                                type="checkbox"
-                                checked={editLock}
-                                onChange={e => setEditLock(e.target.checked)}
-                                className="mt-1"
-                            />
-                            <span>
-                                Lock this customer to the new representative so the
-                                automatic allocation does not move them back.
-                            </span>
-                        </label>
-
-                        {editError && (
-                            <p className="text-sm text-red-600 bg-red-50 rounded-lg p-3 mb-4">
-                                {editError}
-                            </p>
-                        )}
-
-                        <div className="flex gap-3">
-                            <button
-                                onClick={closeEdit}
-                                disabled={editBusy}
-                                className="border px-5 py-2 rounded-lg flex-1 disabled:opacity-50"
-                            >
-                                Cancel
-                            </button>
-
-                            <button
-                                onClick={saveEdit}
-                                disabled={editBusy || !editTarget}
-                                className="brand-gradient text-white px-5 py-2 rounded-lg flex-1 disabled:opacity-50"
-                            >
-                                {editBusy ? "Saving..." : "Save"}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* DAILY LIMIT MESSAGE (bottom right) */}
-            {limitToast && (
-                <div className="fixed bottom-4 right-4 z-[70] w-[calc(100vw-2rem)] max-w-sm">
-                    <div className="bg-white rounded-2xl w-full overflow-hidden cb-pop border border-slate-200 shadow-2xl">
-                        <div className="px-6 py-4 bg-red-600 text-white flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                                <Bell size={24} />
-                                <h3 className="text-lg font-bold text-white">
-                                    Daily Limit Reached
-                                </h3>
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={() => setLimitToast("")}
-                                title="Dismiss"
-                                className="text-white/80 hover:text-white text-2xl leading-none"
-                            >
-                                ×
-                            </button>
-                        </div>
-
-                        <div className="p-6 space-y-4">
-                            <p className="text-slate-700">{limitToast}</p>
-
-                            <button
-                                type="button"
-                                onClick={() => setLimitToast("")}
-                                className="w-full brand-gradient text-white px-4 py-3 rounded-xl font-medium"
-                            >
-                                OK
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* POPUP */}
-            {popup && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-                    <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl">
-                        <h3 className="text-lg font-bold text-slate-900 mb-3">
-                            Allocation Update
-                        </h3>
-
-                        <p className="text-slate-600 mb-5">
-                            {popup}
-                        </p>
-
-                        <button
-                            onClick={() => setPopup("")}
-                            className="brand-gradient text-white px-5 py-2 rounded-lg w-full"
-                        >
-                            OK
-                        </button>
-                    </div>
-                </div>
-            )}
-
-        </div>
-    );
-}
 // ======================================
 // CUSTOMER DATA UPLOAD (Manager page)
 // ======================================
