@@ -1,24 +1,34 @@
 // frontend/src/components/ProductAllocation.jsx
-// Manager page "Customers by Product": one column per representative, customers grouped by
-// product, and a checkbox on every customer. Ticking it asks which representative should take
-// the customer, and offers ONLY representatives who handle that customer's product.
+// Manager page "Customers by Product".
+//   * Two views: "Assigned to reps" (one column per rep) and "Not assigned" (opened by its button).
+//   * Tick any number of customers, then press "Change representative". Only then does the
+//     window open, offering ONLY representatives who handle each customer's product.
 //
 // The product rules come from the server (backend/config/productRoutes.js), which checks
 // every move again (product, leave and the daily limit).
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import API from "../api";
 import { flushSync, refreshFromDatabase } from "../dataSync";
-import { activeLoad, allowedRepIds, buildCallList, limitFor, productsOfRep } from "../dailyQuota";
+import {
+    activeLoad,
+    allowedRepIds,
+    buildCallList,
+    isCalledToday,
+    isFinishedCustomer,
+    limitFor,
+    productsOfRep
+} from "../dailyQuota";
 import { SALES_REPS } from "../allocationEngine";
 import { isCallbackOpen } from "../callbackEngine";
 
-const PAGE = 30;
+const PAGE = 40;
 
 const productOf = c => String(c.product_interest || "").trim() || "No product";
 const byPropensity = (a, b) => (Number(b.propensity) || 0) - (Number(a.propensity) || 0);
+const plural = n => `${n} customer${n === 1 ? "" : "s"}`;
 
-function openCallbackIds() {
+function readOpenCallbackIds() {
     try {
         const list = JSON.parse(localStorage.getItem("crm_followups") || "[]");
         return new Set(list.filter(isCallbackOpen).map(f => String(f.customerId)));
@@ -27,43 +37,69 @@ function openCallbackIds() {
     }
 }
 
-function groupByProduct(list) {
+function groupBy(list, keyOf) {
     const groups = new Map();
-    list.forEach(c => {
-        const product = productOf(c);
-        if (!groups.has(product)) groups.set(product, []);
-        groups.get(product).push(c);
+    list.forEach(item => {
+        const key = keyOf(item);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(item);
     });
     return [...groups].sort((a, b) => a[0].localeCompare(b[0]));
 }
 
-function CustomerRow({ customer, checked, onTick, showProduct = false }) {
+// Highlighted score: green = high (75+), amber = medium (50-74), red = low.
+function PropensityBadge({ value }) {
+    const score = Number(value) || 0;
+    const colour =
+        score >= 75 ? "bg-green-700 text-white"
+            : score >= 50 ? "bg-amber-200 text-amber-800"
+                : "bg-red-100 text-red-800";
     return (
-        <label className="border border-slate-200 rounded-xl p-3 flex items-start gap-3 cursor-pointer hover:bg-slate-50">
+        <span
+            title={`Propensity score ${score}%`}
+            className={`${colour} shrink-0 rounded-lg px-2.5 py-1 text-base font-bold tabular-nums`}
+        >
+            {score}%
+        </span>
+    );
+}
+
+function CustomerRow({ customer, checked, onTick, tag, showProduct = false }) {
+    const details = [showProduct && productOf(customer), tag].filter(Boolean).join(" · ");
+    return (
+        <label
+            className={`border rounded-xl p-3 flex items-center gap-3 cursor-pointer ${
+                checked ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:bg-slate-50"
+            }`}
+        >
             <input
                 type="checkbox"
                 checked={checked}
                 onChange={() => onTick(customer)}
-                aria-label={`Change representative for ${customer.name}`}
-                className="mt-1 h-4 w-4 shrink-0 cursor-pointer"
+                aria-label={`Select ${customer.name}`}
+                className="h-4 w-4 shrink-0 cursor-pointer"
             />
-            <span className="min-w-0">
+            <span className="min-w-0 flex-1">
                 <span className="block font-semibold text-slate-900 break-words">{customer.name}</span>
-                <span className="block text-sm text-slate-500">
-                    {showProduct ? `${productOf(customer)} · ` : ""}Propensity: {customer.propensity || 0}%
-                </span>
+                {details && <span className="block text-sm text-slate-500">{details}</span>}
             </span>
+            <PropensityBadge value={customer.propensity} />
         </label>
     );
 }
 
 export default function ProductAllocation({ customers, limits, onRefresh }) {
-    const [selected, setSelected] = useState(null); // the ticked customer
-    const [target, setTarget] = useState("");
+    const [view, setView] = useState("assigned"); // "assigned" | "unassigned"
+    const [search, setSearch] = useState("");
+    const [product, setProduct] = useState("");
+    const [shown, setShown] = useState(PAGE);
+    const [selectedIds, setSelectedIds] = useState(() => new Set());
+
+    const [open, setOpen] = useState(false);     // the "change representative" window
+    const [targets, setTargets] = useState({});  // { group key: rep id }
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
-    const [shown, setShown] = useState(PAGE);
 
     // Keep the page in step with the database.
     useEffect(() => {
@@ -86,126 +122,284 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
         return () => clearTimeout(timer);
     }, [message]);
 
+    // `customers` is replaced on every refresh, so this follows the stored follow-ups.
+    const callbackIds = useMemo(() => (customers ? readOpenCallbackIds() : new Set()), [customers]);
+    const isCallback = c => callbackIds.has(String(c.id));
+
+    // ---------- representatives ----------
     const repInfo = id => limits?.reps?.find(r => r.id === id);
     const repName = id => repInfo(id)?.name || `Sales Representative ${Number(id.slice(1))}`;
     const loadOf = id => repInfo(id)?.active ?? activeLoad(customers, id);
+    const roomOf = id => Math.max(0, limitFor(limits, id) - loadOf(id));
 
-    // Why a representative cannot take one more customer today ("" = they can).
-    function blockedReason(id) {
+    // ---------- lists ----------
+    const needle = search.trim().toLowerCase();
+    const matches = c =>
+        (!product || productOf(c) === product) &&
+        (!needle ||
+            String(c.name || "").toLowerCase().includes(needle) ||
+            String(c.id).toLowerCase().includes(needle));
+
+    const products = [...new Set(customers.map(productOf))].sort((a, b) => a.localeCompare(b));
+    const allUnassigned = customers.filter(c => !c.assignedTo);
+    const unassigned = allUnassigned.filter(matches).sort(byPropensity);
+
+    // Short note on customers the automatic allocation does not move.
+    const tagOf = c =>
+        isCallback(c) ? "Callback" : isCalledToday(c) ? "Called today" : c.isLocked ? "Fixed by manager" : "";
+
+    // ---------- selection ----------
+    const isTicked = c => selectedIds.has(String(c.id));
+    const selected = customers.filter(isTicked);
+
+    function setTicked(list, on) {
+        setSelectedIds(prev => {
+            const next = new Set(prev);
+            list.forEach(c => (on ? next.add(String(c.id)) : next.delete(String(c.id))));
+            return next;
+        });
+    }
+    const tick = c => setTicked([c], !isTicked(c));
+
+    // ---------- change representative ----------
+    const callbacks = selected.filter(isCallback);
+    const movable = selected.filter(c => !isCallback(c));
+
+    // Customers that share the same allowed reps are decided together (all loans, all cards, ...).
+    const groups = groupBy(movable, c => allowedRepIds(c.product_interest, SALES_REPS).join(",")).map(
+        ([key, list]) => ({
+            key,
+            list,
+            title: [...new Set(list.map(productOf))].join(", "),
+            reps: key.split(",").filter(id => list.some(c => c.assignedTo !== id))
+        })
+    );
+
+    const moversOf = (group, id) => group.list.filter(c => c.assignedTo !== id);
+    const needsRoom = list => list.filter(c => !isFinishedCustomer(c)).length;
+
+    // Places already taken on rep `id` by the choices made for the other groups.
+    const usedByOthers = (id, key, chosen) =>
+        groups
+            .filter(g => g.key !== key && chosen[g.key] === id)
+            .reduce((sum, g) => sum + needsRoom(moversOf(g, id)), 0);
+
+    // Why this group cannot go to this representative ("" = it can).
+    function blockedReason(group, id, chosen) {
         const info = repInfo(id);
         if (!info) return "Login not created";
         if (!info.available) return "On leave";
-        if (loadOf(id) + 1 > limitFor(limits, id)) return "Daily limit reached";
+        const room = Math.max(0, roomOf(id) - usedByOthers(id, group.key, chosen));
+        if (needsRoom(moversOf(group, id)) > room) {
+            return room ? `Only ${room} more can be added today` : "Daily limit reached";
+        }
         return "";
     }
 
-    const choicesFor = c => allowedRepIds(c.product_interest, SALES_REPS).filter(id => id !== c.assignedTo);
-
-    function tick(customer) {
-        setSelected(customer);
-        setTarget(choicesFor(customer).find(id => !blockedReason(id)) || "");
+    function openWindow() {
+        const chosen = {};
+        groups.forEach(g => {
+            const free = g.reps.find(id => !blockedReason(g, id, chosen));
+            if (free) chosen[g.key] = free;
+        });
+        setTargets(chosen);
         setError("");
+        setOpen(true);
     }
 
-    function close() {
-        if (busy) return;
-        setSelected(null);
-        setError("");
+    function closeWindow() {
+        if (!busy) setOpen(false);
     }
+
+    // Only groups with a valid choice are moved; the rest stay ticked.
+    const ready = groups.filter(g => targets[g.key] && !blockedReason(g, targets[g.key], targets));
+    const moveCount = ready.reduce((sum, g) => sum + moversOf(g, targets[g.key]).length, 0);
 
     async function confirmMove() {
-        if (!selected || !target || busy) return;
+        if (!moveCount || busy) return;
         setBusy(true);
         setError("");
+
+        // One request per representative; the server moves each request completely or not at all.
+        const byRep = new Map();
+        ready.forEach(g => {
+            const id = targets[g.key];
+            byRep.set(id, [...(byRep.get(id) || []), ...moversOf(g, id)]);
+        });
+
+        const done = [];
+        let failed = "";
         try {
             await flushSync(); // finish pending browser -> database saves first
-            await API.post("/allocation-manager/transfer", {
-                customerIds: [String(selected.id)],
-                toRepId: target,
-                reason: "Changed by manager",
-                lock: true // otherwise the next automatic run would move the customer back
-            });
+            for (const [id, list] of byRep) {
+                await API.post("/allocation-manager/transfer", {
+                    customerIds: list.map(c => String(c.id)),
+                    toRepId: id,
+                    reason: "Changed by manager",
+                    lock: true // otherwise the next automatic run would move them back
+                });
+                done.push([id, list]);
+            }
         } catch (e) {
-            setError(e?.response?.data?.message || e?.message || "Could not change the representative.");
-            setBusy(false);
-            return;
+            failed = e?.response?.data?.message || e?.message || "Could not change the representative.";
         }
 
-        setMessage(`${selected.name} moved to ${repName(target)}.`);
-        setSelected(null);
-        setBusy(false);
+        if (done.length) {
+            setTicked(done.flatMap(([, list]) => list), false);
+            setMessage(done.map(([id, list]) => `${plural(list.length)} moved to ${repName(id)}`).join(". ") + ".");
+        }
+        setError(failed);
+        if (!failed) setOpen(false);
+
         try {
             await refreshFromDatabase();
             if (onRefresh) onRefresh();
         } catch (e) {
             console.error(e);
         }
+        setBusy(false);
     }
 
-    const unallocated = customers.filter(c => !c.assignedTo).sort(byPropensity);
-    const isTicked = c => selected?.id === c.id;
+    const viewButton = (id, label, count) => (
+        <button
+            type="button"
+            aria-pressed={view === id}
+            onClick={() => setView(id)}
+            className={`px-4 py-2 rounded-lg font-medium border ${
+                view === id
+                    ? "bg-blue-700 border-blue-700 text-white"
+                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+            }`}
+        >
+            {label} ({count})
+        </button>
+    );
 
-    const choices = selected ? choicesFor(selected) : [];
-    const isCallback = selected ? openCallbackIds().has(String(selected.id)) : false;
-    const canMove = !isCallback && choices.some(id => !blockedReason(id));
+    const visible = unassigned.slice(0, shown);
+    const allTicked = list => list.length > 0 && list.every(isTicked);
+
+    const selectAll = (list, label) => (
+        <button
+            type="button"
+            onClick={() => setTicked(list, !allTicked(list))}
+            aria-label={`${allTicked(list) ? "Clear" : "Select all"} ${label}`}
+            className="text-sm font-medium text-blue-700 hover:underline shrink-0"
+        >
+            {allTicked(list) ? "Clear" : "Select all"}
+        </button>
+    );
 
     return (
-        <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-                {SALES_REPS.map(id => {
-                    // Everyone this rep still has to call, plus customers already called today.
-                    const list = buildCallList(customers, id, Infinity).list;
-                    const onLeave = repInfo(id)?.available === false;
+        <div className="space-y-5">
+            {/* VIEW BUTTONS, SEARCH, PRODUCT FILTER */}
+            <div className="flex flex-wrap items-center gap-3">
+                {viewButton("assigned", "Assigned to reps", customers.length - allUnassigned.length)}
+                {viewButton("unassigned", "Not assigned", allUnassigned.length)}
 
-                    return (
-                        <section key={id} className="bg-white rounded-2xl p-4 card-shadow min-w-0">
-                            <div className="flex items-start justify-between gap-2">
-                                <h3 className="font-bold text-slate-900">{repName(id)}</h3>
-                                <span className="bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm shrink-0">
-                                    {list.length}
-                                </span>
-                            </div>
-                            <p className="text-sm text-slate-600 mt-1">{productsOfRep(id).join(" + ")}</p>
-                            {onLeave && (
-                                <p className="inline-block mt-2 bg-red-100 text-red-700 px-2 py-1 rounded-lg text-xs font-medium">
-                                    On leave today
-                                </p>
-                            )}
-
-                            <div className="mt-4 space-y-4 max-h-[65vh] overflow-y-auto">
-                                {list.length === 0 && (
-                                    <p className="text-sm text-slate-500">No customers.</p>
-                                )}
-                                {groupByProduct(list).map(([product, items]) => (
-                                    <div key={product} className="space-y-2">
-                                        <p className="text-sm font-semibold text-slate-700">
-                                            {product} ({items.length})
-                                        </p>
-                                        {items.map(c => (
-                                            <CustomerRow key={c.id} customer={c} checked={isTicked(c)} onTick={tick} />
-                                        ))}
-                                    </div>
-                                ))}
-                            </div>
-                        </section>
-                    );
-                })}
+                <div className="flex flex-wrap gap-3 w-full xl:w-auto xl:ml-auto">
+                    <input
+                        type="search"
+                        value={search}
+                        onChange={e => { setSearch(e.target.value); setShown(PAGE); }}
+                        placeholder="Search customer"
+                        aria-label="Search customer by name or ID"
+                        className="border border-slate-300 bg-white rounded-lg px-3 py-2 flex-1 min-w-40"
+                    />
+                    <select
+                        value={product}
+                        onChange={e => { setProduct(e.target.value); setShown(PAGE); }}
+                        aria-label="Filter by product"
+                        className="border border-slate-300 bg-white rounded-lg px-3 py-2 flex-1 min-w-40"
+                    >
+                        <option value="">All products</option>
+                        {products.map(p => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                </div>
             </div>
 
-            {unallocated.length > 0 && (
+            {/* ASSIGNED: ONE COLUMN PER REPRESENTATIVE */}
+            {view === "assigned" && (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+                    {SALES_REPS.map(id => {
+                        // Everyone this rep still has to call, plus customers already called today.
+                        const all = buildCallList(customers, id, Infinity).list;
+                        const list = all.filter(matches);
+                        const onLeave = repInfo(id)?.available === false;
+
+                        return (
+                            <section key={id} className="bg-white rounded-2xl p-4 card-shadow min-w-0">
+                                <div className="flex items-start justify-between gap-2">
+                                    <h3 className="font-bold text-slate-900">{repName(id)}</h3>
+                                    <span className="bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm shrink-0">
+                                        {all.length}
+                                    </span>
+                                </div>
+                                <p className="text-sm text-slate-600 mt-1">{productsOfRep(id).join(" + ")}</p>
+                                {onLeave && (
+                                    <p className="inline-block mt-2 bg-red-100 text-red-700 px-2 py-1 rounded-lg text-xs font-medium">
+                                        On leave today
+                                    </p>
+                                )}
+
+                                <div className="mt-4 space-y-4 max-h-[62vh] overflow-y-auto">
+                                    {list.length === 0 && (
+                                        <p className="text-sm text-slate-500">
+                                            {all.length ? "No customers match your search." : "No customers."}
+                                        </p>
+                                    )}
+                                    {groupBy(list, productOf).map(([name, items]) => (
+                                        <div key={name} className="space-y-2">
+                                            <div className="flex items-center justify-between gap-2 pr-1">
+                                                <p className="text-sm font-semibold text-slate-700">
+                                                    {name} ({items.length})
+                                                </p>
+                                                {selectAll(items, `${name} customers of ${repName(id)}`)}
+                                            </div>
+                                            {items.map(c => (
+                                                <CustomerRow
+                                                    key={c.id}
+                                                    customer={c}
+                                                    checked={isTicked(c)}
+                                                    onTick={tick}
+                                                    tag={tagOf(c)}
+                                                />
+                                            ))}
+                                        </div>
+                                    ))}
+                                </div>
+                            </section>
+                        );
+                    })}
+                </div>
+            )}
+
+            {/* NOT ASSIGNED: SHOWN ONLY AFTER PRESSING ITS BUTTON */}
+            {view === "unassigned" && (
                 <section className="bg-white rounded-2xl p-4 card-shadow">
                     <div className="flex items-center justify-between gap-2 mb-4">
-                        <h3 className="font-bold text-slate-900">Not assigned to anyone</h3>
-                        <span className="bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full text-sm">
-                            {unallocated.length}
-                        </span>
+                        <h3 className="font-bold text-slate-900">
+                            Showing {visible.length} of {plural(unassigned.length)}, highest score first
+                        </h3>
+                        {visible.length > 0 && selectAll(visible, "customers shown")}
                     </div>
+                    {unassigned.length === 0 && (
+                        <p className="text-sm text-slate-500">
+                            {allUnassigned.length ? "No customers match your search." : "Every customer is assigned."}
+                        </p>
+                    )}
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                        {unallocated.slice(0, shown).map(c => (
-                            <CustomerRow key={c.id} customer={c} checked={isTicked(c)} onTick={tick} showProduct />
+                        {visible.map(c => (
+                            <CustomerRow
+                                key={c.id}
+                                customer={c}
+                                checked={isTicked(c)}
+                                onTick={tick}
+                                tag={tagOf(c)}
+                                showProduct
+                            />
                         ))}
                     </div>
-                    {unallocated.length > shown && (
+                    {unassigned.length > shown && (
                         <button
                             type="button"
                             onClick={() => setShown(n => n + PAGE)}
@@ -217,70 +411,97 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                 </section>
             )}
 
-            {selected && (
+            {/* SELECTION BAR: APPEARS AFTER THE FIRST TICK */}
+            {selected.length > 0 && (
+                <div className="sticky bottom-4 z-40 bg-white border border-blue-600 rounded-2xl shadow-xl p-4 flex flex-wrap items-center gap-3">
+                    <p className="font-semibold text-slate-900 mr-auto" aria-live="polite">
+                        {plural(selected.length)} selected
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        className="border px-4 py-2 rounded-lg"
+                    >
+                        Clear selection
+                    </button>
+                    <button
+                        type="button"
+                        onClick={openWindow}
+                        className="brand-gradient text-white px-5 py-2 rounded-lg font-medium"
+                    >
+                        Change representative
+                    </button>
+                </div>
+            )}
+
+            {/* CHANGE REPRESENTATIVE WINDOW */}
+            {open && selected.length > 0 && (
                 <div
                     className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4"
-                    onClick={close}
+                    onClick={closeWindow}
                 >
                     <div
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="move-title"
-                        className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl"
+                        className="bg-white rounded-2xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-xl"
                         onClick={e => e.stopPropagation()}
                     >
-                        <h3 id="move-title" className="text-lg font-bold text-slate-900">
-                            {selected.assignedTo
-                                ? "Move this customer to another representative?"
-                                : "Assign this customer to a representative?"}
+                        <h3 id="move-title" className="text-lg font-bold text-slate-900 mb-4">
+                            Change representative for {plural(selected.length)}?
                         </h3>
-                        <p className="text-sm text-slate-600 mt-1 mb-4">
-                            {selected.name} · {productOf(selected)}
-                            {selected.assignedTo ? ` · now with ${repName(selected.assignedTo)}` : ""}
-                        </p>
 
-                        {isCallback ? (
-                            <p className="text-sm text-slate-700 bg-yellow-50 rounded-lg p-3 mb-4">
-                                This customer has an open callback, so they can only be moved from
-                                Callback Reassignments.
-                            </p>
-                        ) : (
-                            <div className="space-y-2 mb-4">
-                                {choices.map(id => {
-                                    const blocked = blockedReason(id);
-                                    return (
-                                        <label
-                                            key={id}
-                                            className={`border rounded-xl p-3 flex items-center gap-3 ${
-                                                blocked ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:bg-slate-50"
-                                            }`}
-                                        >
-                                            <input
-                                                type="radio"
-                                                name="move-target"
-                                                value={id}
-                                                checked={target === id}
-                                                disabled={Boolean(blocked) || busy}
-                                                onChange={() => setTarget(id)}
-                                            />
-                                            <span>
-                                                <span className="block font-medium text-slate-900">{repName(id)}</span>
-                                                <span className="block text-sm text-slate-500">
-                                                    {productsOfRep(id).join(" + ")} · {loadOf(id)} customers
-                                                    {blocked ? ` · ${blocked}` : ""}
-                                                </span>
-                                            </span>
-                                        </label>
-                                    );
-                                })}
-                                {!canMove && (
-                                    <p className="text-sm text-red-700 bg-red-50 rounded-lg p-3">
-                                        No representative who handles {productOf(selected)} can take this customer
-                                        right now.
+                        <div className="space-y-5 mb-5">
+                            {groups.map(g => (
+                                <fieldset key={g.key} className="space-y-2">
+                                    <legend className="font-semibold text-slate-900">
+                                        {g.title} ({g.list.length})
+                                    </legend>
+                                    <p className="text-sm text-slate-600 max-h-20 overflow-y-auto">
+                                        {g.list.map(c => c.name).join(", ")}
                                     </p>
-                                )}
-                            </div>
-                        )}
+                                    {g.reps.map(id => {
+                                        const blocked = blockedReason(g, id, targets);
+                                        const stay = g.list.length - moversOf(g, id).length;
+                                        return (
+                                            <label
+                                                key={id}
+                                                className={`border rounded-xl p-3 flex items-center gap-3 ${
+                                                    blocked ? "bg-slate-50 cursor-not-allowed" : "cursor-pointer hover:bg-slate-50"
+                                                }`}
+                                            >
+                                                <input
+                                                    type="radio"
+                                                    name={`target-${g.key}`}
+                                                    value={id}
+                                                    checked={targets[g.key] === id && !blocked}
+                                                    disabled={Boolean(blocked) || busy}
+                                                    onChange={() => setTargets(t => ({ ...t, [g.key]: id }))}
+                                                />
+                                                <span>
+                                                    <span className="block font-medium text-slate-900">{repName(id)}</span>
+                                                    <span className="block text-sm text-slate-600">
+                                                        {productsOfRep(id).join(" + ")} · {loadOf(id)} of{" "}
+                                                        {limitFor(limits, id)} today
+                                                        {stay ? ` · ${stay} already here` : ""}
+                                                    </span>
+                                                    {blocked && (
+                                                        <span className="block text-sm font-medium text-red-700">{blocked}</span>
+                                                    )}
+                                                </span>
+                                            </label>
+                                        );
+                                    })}
+                                </fieldset>
+                            ))}
+
+                            {callbacks.length > 0 && (
+                                <p className="text-sm text-slate-700 bg-amber-50 rounded-lg p-3">
+                                    Not included, because they have an open callback:{" "}
+                                    {callbacks.map(c => c.name).join(", ")}. Move them from Callback Reassignments.
+                                </p>
+                            )}
+                        </div>
 
                         {error && (
                             <p role="alert" className="text-sm text-red-700 bg-red-50 rounded-lg p-3 mb-4">{error}</p>
@@ -289,20 +510,20 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                         <div className="flex gap-3">
                             <button
                                 type="button"
-                                onClick={close}
+                                onClick={closeWindow}
                                 disabled={busy}
                                 className="border px-5 py-2 rounded-lg flex-1 disabled:opacity-50"
                             >
-                                {canMove ? "Cancel" : "Close"}
+                                {moveCount ? "Cancel" : "Close"}
                             </button>
-                            {canMove && (
+                            {moveCount > 0 && (
                                 <button
                                     type="button"
                                     onClick={confirmMove}
-                                    disabled={busy || !target}
+                                    disabled={busy}
                                     className="brand-gradient text-white px-5 py-2 rounded-lg flex-1 disabled:opacity-50"
                                 >
-                                    {busy ? "Moving..." : selected.assignedTo ? "Move customer" : "Assign customer"}
+                                    {busy ? "Moving..." : `Move ${plural(moveCount)}`}
                                 </button>
                             )}
                         </div>
@@ -313,7 +534,7 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
             {message && (
                 <div
                     role="status"
-                    className="fixed bottom-4 right-4 z-[70] bg-green-700 text-white px-5 py-3 rounded-xl shadow-xl"
+                    className="fixed top-4 right-4 z-[70] bg-green-700 text-white px-5 py-3 rounded-xl shadow-xl"
                 >
                     {message}
                 </div>
