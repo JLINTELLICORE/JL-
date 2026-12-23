@@ -5,7 +5,7 @@
 import API from "./api";
 import { flushSync, refreshFromDatabase } from "./dataSync";
 
-export const SALES_REPS = ["S001", "S002"];
+export const SALES_REPS = ["S001", "S002", "S003", "S004"];
 export const HIGH_PROPENSITY = 75;
 export const SCAN_INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 hours
 

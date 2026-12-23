@@ -1073,7 +1073,9 @@ function CallbackNoticeModal({ message, onClose }) {
 
 const REP_NAMES = {
     S001: "Sales Representative 1",
-    S002: "Sales Representative 2"
+    S002: "Sales Representative 2",
+    S003: "Sales Representative 3",
+    S004: "Sales Representative 4"
 };
 
 function repLabel(id) {
@@ -2141,7 +2143,9 @@ const todaysCustomers =
 
     const teamMembers = [
         { id: "S001", name: "Sales Representative 1" },
-        { id: "S002", name: "Sales Representative 2" }
+        { id: "S002", name: "Sales Representative 2" },
+        { id: "S003", name: "Sales Representative 3" },
+        { id: "S004", name: "Sales Representative 4" }
     ];
 
     const isManager = user.role === "Manager";
@@ -3450,7 +3454,10 @@ function AllocationPanel({ customers, limits, onRefresh }) {
 
     const salesReps = [
         { id: "S001", name: "Sales Representative 1" },
-        { id: "S002", name: "Sales Representative 2" }
+        { id: "S002", name: "Sales Representative 2" },
+        { id: "S003", name: "Sales Representative 3" },
+        { id: "S004", name: "Sales Representative 4" },
+
     ];
 
     // Customers already allocated to the selected representative
@@ -7823,6 +7830,10 @@ function PerformancePanel({ customers, user }) {
                     ? "Representative 1"
                     : id === "S002"
                     ? "Representative 2"
+                     :id === "S003"
+                    ? "Representative 3"
+                     :id === "S004"
+                    ? "Representative 4"
                     : id,
             customers: repCustomers.length,
             calls: repCalls,
