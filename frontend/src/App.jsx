@@ -3128,7 +3128,7 @@ function CustomerTable({
 
             <div className="flex justify-between items-center mb-5">
                 <h3 className="text-lg font-bold text-slate-900">
-                    Customer Priority List
+                    Customer List
                 </h3>
 
             </div>
