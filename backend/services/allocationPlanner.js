@@ -5,7 +5,16 @@
 // output through the planner again produces ZERO moves (idempotent).
 //
 // Customer shape expected by the planner:
-//   { id, assignedTo: repId|null, score: number, status, isCallback, isLocked, createdAt }
+//   { id, assignedTo: repId|null, score: number, status, isCallback, isLocked, createdAt, product }
+//
+// PRODUCT ROUTING (config/productRoutes.js)
+//   * Primary REP(s) available -> only the available primary REP(s) receive the product's customers.
+//   * All primaries on leave   -> the product is covered by the OTHER available REPs who hold it
+//                                 (cover list). Single-product REPs never cover each other.
+//     (combined pool, each REP max `threshold`, same as the leave rule before)
+//   * Product not in the map   -> any available REP may receive it.
+//   * Every REP still gets at most `threshold` (30) customers per day.
+//   * With an empty route map the result is exactly the original allocation.
 
 const DEFAULT_THRESHOLD = 30;
 const HIGH_SCORE = 75;
@@ -46,20 +55,46 @@ function sameSet(a, b) {
     return b.every((x) => s.has(x));
 }
 
+// The route of this customer's product: { primary: [repIds], cover: [repIds] }, or null when not routed.
+function routeFor(c, routes) {
+    const product = String(c.product || "").trim();
+    if (!product || !routes || !Object.prototype.hasOwnProperty.call(routes, product)) return null;
+    const r = routes[product] || {};
+    return { primary: r.primary || [], cover: r.cover || [] };
+}
+
+// Which available REPs may receive this customer, in REP priority order.
+//  - a primary REP is available   -> only the available primary REP(s)
+//  - every primary REP is on leave -> the other available REPs who hold the product (primary or cover)
+//  - product not routed            -> any available REP
+function allowedReps(c, avail, routes) {
+    const route = routeFor(c, routes);
+    if (!route) return avail;
+    const primary = avail.filter((r) => route.primary.includes(r));
+    if (primary.length) return primary;
+    const holders = [...route.primary, ...route.cover];
+    return avail.filter((r) => holders.includes(r));
+}
+
 /**
  * @param {object}   input
  * @param {object[]} input.customers
- * @param {string[]} input.reps               all REP ids, in priority order e.g. ["S001","S002"]
+ * @param {string[]} input.reps               all REP ids, in priority order e.g. ["S001","S002","S003","S004"]
  * @param {string[]} input.availableReps      reps NOT on approved leave today
  * @param {number}   input.threshold          customers per available REP
  * @param {string[]|null} input.previousAvailable  availability used by the previous run (null = first run)
+ * @param {string[]|null} input.previousKnown      REPs that existed at the previous run (null = all known).
+ *                                                 A REP added since then does not trigger a re-deal.
+ * @param {object}   input.routes             { "Product name": { primary: [repIds], cover: [repIds] } }
  */
 function planAllocation({
     customers,
     reps,
     availableReps,
     threshold = DEFAULT_THRESHOLD,
-    previousAvailable = null
+    previousAvailable = null,
+    previousKnown = null,
+    routes = {}
 }) {
     const T = Math.max(0, Math.floor(Number(threshold)));
     const avail = reps.filter((r) => availableReps.includes(r));
@@ -87,31 +122,58 @@ function planAllocation({
 
     // Every available rep gets at most `cap` (= threshold) customers per day.
     const cap = repCapacity({ reps, availableReps: avail, threshold: T });
-    const selected = rank.slice(0, cap * avail.length);
-    const transition = previousAvailable == null || !sameSet(previousAvailable, avail);
+
+    // A REP that was added after the previous run is not a change in availability:
+    // it only receives customers of its own products (stable rule), nobody else is re-dealt.
+    const newReps = previousKnown ? avail.filter((r) => !previousKnown.includes(r)) : [];
+    const comparable = avail.filter((r) => !newReps.includes(r));
+    const transition = previousAvailable == null || !sameSet(previousAvailable, comparable);
 
     // target owner for every eligible customer (null = unallocated pool)
     const target = new Map(eligible.map((c) => [c.id, null]));
 
     if (avail.length) {
+        const free = Object.fromEntries(avail.map((r) => [r, cap]));
+        const allowed = (c) => allowedReps(c, avail, routes);
+
         if (transition) {
             // Availability changed (or first run): strict ranking.
-            // Top `cap` -> first available REP, next `cap` -> second available REP ...
-            selected.forEach((c, i) => target.set(c.id, avail[Math.floor(i / cap)]));
+            // Best customer goes to the first available REP that may take it and still has room.
+            for (const c of rank) {
+                const rep = allowed(c).find((r) => free[r] > 0);
+                if (rep) {
+                    target.set(c.id, rep);
+                    free[rep] -= 1;
+                }
+            }
         } else {
             // Stable day: nobody is moved unless they must be.
-            const free = Object.fromEntries(avail.map((r) => [r, cap]));
+            // The pool = who would be placed by the strict ranking (each REP's top `cap`
+            // of the customers it may take). Customers outside the pool are released.
+            const strictFree = Object.fromEntries(avail.map((r) => [r, cap]));
+            const pool = new Set();
+            for (const c of rank) {
+                const rep = allowed(c).find((r) => strictFree[r] > 0);
+                if (rep) {
+                    pool.add(c.id);
+                    strictFree[rep] -= 1;
+                }
+            }
+
             const placed = new Set();
-            for (const c of selected) {
-                if (avail.includes(c.assignedTo) && free[c.assignedTo] > 0) {
+            for (const c of rank) {
+                if (!pool.has(c.id)) continue;
+                if (avail.includes(c.assignedTo) && allowed(c).includes(c.assignedTo) && free[c.assignedTo] > 0) {
                     target.set(c.id, c.assignedTo);
                     free[c.assignedTo] -= 1;
                     placed.add(c.id);
                 }
             }
-            for (const c of selected) {
-                if (placed.has(c.id)) continue;
-                const rep = [...avail].sort((a, b) => free[b] - free[a] || avail.indexOf(a) - avail.indexOf(b))[0];
+            for (const c of rank) {
+                if (!pool.has(c.id) || placed.has(c.id)) continue;
+                const candidates = allowed(c).filter((r) => free[r] > 0);
+                if (!candidates.length) continue;
+                const rep = candidates.sort((a, b) => free[b] - free[a] || avail.indexOf(a) - avail.indexOf(b))[0];
                 target.set(c.id, rep);
                 free[rep] -= 1;
             }
@@ -124,15 +186,22 @@ function planAllocation({
         const to = target.get(c.id);
         if (from === to) continue;
 
+        const route = routeFor(c, routes);
+        const product = String(c.product || "").trim();
+        const primaryOnLeave = route && route.primary.length && !route.primary.some((r) => avail.includes(r));
         let reason;
         if (to === null) {
             reason = from && !avail.includes(from)
                 ? `${from} on leave: not in top ${T} of combined pool, moved to unallocated`
-                : `Below top ${T * avail.length} of ranked pool, moved to unallocated`;
+                : `Not in the top ${T} ranked for the representatives allowed to take it, moved to unallocated`;
         } else if (transition && from && !avail.includes(from)) {
             reason = `${from} on leave: combined pool ranked by propensity`;
         } else if (transition) {
             reason = "Availability changed: ranked allocation";
+        } else if (route && primaryOnLeave && to !== null && from !== to) {
+            reason = `Product routing: ${product} primary rep on leave, covered by ${to}`;
+        } else if (route && !primaryOnLeave && route.primary.includes(to) && from !== to) {
+            reason = `Product routing: ${product} is handled by ${to}`;
         } else {
             reason = "Propensity-based allocation";
         }
@@ -163,5 +232,7 @@ module.exports = {
     isProtected,
     isEligible,
     repCapacity,
+    routeFor,
+    allowedReps,
     planAllocation
 };

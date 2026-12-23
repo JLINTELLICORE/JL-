@@ -79,6 +79,7 @@ model AllocationSetting {
   id                 String   @id @default("default")
   threshold          Int      @default(30)
   lastAvailableReps  Json?
+    lastKnownReps      Json?
   lastRunAt          DateTime?
   updatedById        String?
   updatedAt          DateTime @updatedAt

@@ -24,6 +24,7 @@ function makeRepo(prisma) {
             return {
                 threshold: row.threshold,
                 lastAvailableReps: Array.isArray(row.lastAvailableReps) ? row.lastAvailableReps : null,
+                                lastKnownReps: Array.isArray(row.lastKnownReps) ? row.lastKnownReps : null,
                 lastRunAt: row.lastRunAt
             };
         },
@@ -32,6 +33,7 @@ function makeRepo(prisma) {
             const data = {};
             if (patch.threshold !== undefined) data.threshold = patch.threshold;
             if (patch.lastAvailableReps !== undefined) data.lastAvailableReps = patch.lastAvailableReps;
+            if (patch.lastKnownReps !== undefined) data.lastKnownReps = patch.lastKnownReps;
             if (patch.lastRunAt !== undefined) data.lastRunAt = patch.lastRunAt;
             if (patch.updatedById !== undefined) data.updatedById = patch.updatedById;
             await db.allocationSetting.upsert({
@@ -75,11 +77,12 @@ function makeRepo(prisma) {
             return [...ids];
         },
 
-        async getCustomers() {
+            async getCustomers() {
             const rows = await db.customer.findMany({
                 select: {
                     id: true, name: true, assignedToId: true, propensityScore: true, status: true,
-                    isLocked: true, lockReason: true, lockedById: true, createdAt: true
+                    isLocked: true, lockReason: true, lockedById: true, createdAt: true,
+                    details: true
                 }
             });
             return rows.map((c) => ({
@@ -91,7 +94,9 @@ function makeRepo(prisma) {
                 isLocked: c.isLocked,
                 lockReason: c.lockReason,
                 lockedById: c.lockedById,
-                createdAt: c.createdAt
+                createdAt: c.createdAt,
+                // Product the customer was imported with (used by product routing).
+                product: (c.details && c.details.product_interest) || null
             }));
         },
 

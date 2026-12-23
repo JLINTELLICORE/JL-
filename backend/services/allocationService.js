@@ -6,7 +6,7 @@
 // allocation lock, so two runs / a run and a manual edit can never interleave.
 
 const { planAllocation, priorityOf, repCapacity, INELIGIBLE_STATUSES, DEFAULT_THRESHOLD } = require("./allocationPlanner");
-
+const { PRODUCT_ROUTES } = require("../config/productRoutes");
 class AllocationError extends Error {
     constructor(status, code, message, details) {
         super(message);
@@ -82,7 +82,9 @@ async function runAllocation(repo, { trigger = "manual-run", actorId = null, dry
             reps: ctx.reps,
             availableReps: ctx.availableReps,
             threshold: ctx.setting.threshold,
-            previousAvailable: ctx.setting.lastAvailableReps
+                        previousAvailable: ctx.setting.lastAvailableReps,
+            previousKnown: ctx.setting.lastKnownReps,
+            routes: PRODUCT_ROUTES
         });
 
         if (!dryRun) {
@@ -94,7 +96,7 @@ async function runAllocation(repo, { trigger = "manual-run", actorId = null, dry
                     isManual: false
                 });
             }
-            await tx.saveSetting({ lastAvailableReps: plan.available, lastRunAt: now });
+                        await tx.saveSetting({ lastAvailableReps: plan.available, lastKnownReps: ctx.reps, lastRunAt: now });
         }
 
         return {

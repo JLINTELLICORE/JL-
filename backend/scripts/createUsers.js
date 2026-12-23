@@ -5,6 +5,8 @@ const prisma = require("../prismaClient");
 const users = [
     { id: "S001", name: "Sales Representative 1", email: "sales1@crm.com", password: "Sales@123", role: "Sales" },
     { id: "S002", name: "Sales Representative 2", email: "sales2@crm.com", password: "Sales@123", role: "Sales" },
+    { id: "S003", name: "Sales Representative 3", email: "sales3@crm.com", password: "Sales@123", role: "Sales" },
+    { id: "S004", name: "Sales Representative 4", email: "sales4@crm.com", password: "Sales@123", role: "Sales" },
     { id: "M001", name: "Sales Manager", email: "manager@crm.com", password: "Manager@123", role: "Manager" },
     { id: "A001", name: "System Admin", email: "admin@crm.com", password: "Admin@123", role: "Admin" },
     { id: "SA001", name: "Super Admin", email: "superadmin@crm.com", password: "Super@123", role: "Super Admin" }
