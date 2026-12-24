@@ -2901,14 +2901,23 @@ function CustomerViewModal({
     onEmail
 }) {
     const [pickedCall, setPickedCall] = useState(null);
+    // True while a Yes call is open and not yet saved (see CallPanel)
+    const [callLocked, setCallLocked] = useState(false);
 
     // Done mode: History 1 = first call. Opens on the latest one.
     const callHistories = [...calls].reverse();
     const shownCall = calls.includes(pickedCall) ? pickedCall : calls[0];
 
+    // Done mode: Call / SMS / Email come back when the latest call was
+    // Callback Requested, No Answer or Interested.
+    const doneActionOutcomes = ["Callback Requested", "No Answer", "Interested"];
+    const canActFromDone =
+        viewOnly && doneActionOutcomes.includes(calls[0]?.outcome);
+    const actionsAllowed = !hideActions && (!viewOnly || canActFromDone);
+
     // Call panel (Yes/No, AI Assist or Transcript) opens under the buttons
     const belowActions =
-        !viewOnly && callOpen ? (
+        actionsAllowed && callOpen ? (
             <div className="border-b border-slate-200 bg-slate-50 px-4 py-4">
                 <CallPanel
                     customer={customer}
@@ -2917,11 +2926,12 @@ function CustomerViewModal({
                     onAttendDone={onAttendDone}
                     onRefresh={onRefresh}
                     onClose={onCloseCall}
+                    onLockChange={setCallLocked}
                 />
             </div>
         ) : null;
 
-    const actions = viewOnly || hideActions ? null : (
+    const actions = !actionsAllowed ? null : (
         <div className="grid grid-cols-3 gap-3 bg-white px-4 py-4">
             <button
                 type="button"
@@ -2961,7 +2971,7 @@ function CustomerViewModal({
     return (
         <div
             className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-            onClick={onClose}
+            onClick={callLocked ? undefined : onClose}
         >
             <div
                 className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4"
@@ -3025,8 +3035,12 @@ function CustomerViewModal({
 
                 <button
                     type="button"
-                    onClick={onClose}
-                    className="w-full text-slate-500 p-2"
+                    onClick={callLocked ? undefined : onClose}
+                    disabled={callLocked}
+                    title={callLocked ? "Save the call result first" : undefined}
+                    className={`w-full p-2 ${
+                        callLocked ? "text-slate-300 cursor-not-allowed" : "text-slate-500"
+                    }`}
                 >
                     Close
                 </button>
@@ -4426,12 +4440,13 @@ function CallPanel({
     attendCallback,
     onAttendDone,
     onRefresh,
-    onClose
+    onClose,
+    onLockChange
 }) {
     const customerId = customer.id;
 
     // ask  = "Did the customer answer?"
-    // form = call outcome + call notes (only when the answer is Yes)
+    // mode / live / form / transcript = a Yes call that is not saved yet
     // done = result message
     const [step, setStep] = useState("ask");
     const [chosenOutcome, setChosenOutcome] = useState("Interested");
@@ -4443,6 +4458,23 @@ function CallPanel({
     const [reviewNotice, setReviewNotice] = useState("");
     // "assist" (AI Assist during the call) or "transcript" (recap after the result)
     const [callMode, setCallMode] = useState("");
+    // Transcript recap has been generated and saved (needed before Finish)
+    const [transcriptSaved, setTranscriptSaved] = useState(false);
+
+    // A Yes call stays open until its result is saved (and, for Transcript,
+    // until the transcript is saved too). Closing is blocked meanwhile.
+    const callInProgress = ["mode", "live", "form", "transcript"].includes(step);
+
+    useEffect(() => {
+        if (onLockChange) onLockChange(callInProgress);
+    }, [callInProgress]);
+
+    useEffect(() => {
+        return () => {
+            if (onLockChange) onLockChange(false);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // The callback being attended (read fresh from storage).
     const attendingItem =
@@ -4875,15 +4907,17 @@ function CallPanel({
             )}
             <div>
 
-                                <div className="flex justify-end mb-2">
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="text-slate-400 hover:text-slate-600 text-xl leading-none"
-                        aria-label="Close"
-                    >
-                        ✕
-                    </button>
+                <div className="flex justify-end mb-2 min-h-[20px]">
+                    {!callInProgress && (
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="text-slate-400 hover:text-slate-600 text-xl leading-none"
+                            aria-label="Close"
+                        >
+                            ✕
+                        </button>
+                    )}
                 </div>
                 {attendingItem && step !== "done" && (
                     <div className="mb-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm">
@@ -5006,12 +5040,28 @@ function CallPanel({
                             Paste the transcript of this call. AI Call Recap will summarise it and save it.
                         </p>
 
-                        <AIAssistant2 customers={[customer]} user={user} locked />
+                        <AIAssistant2
+                            customers={[customer]}
+                            user={user}
+                            locked
+                            onSaved={() => setTranscriptSaved(true)}
+                        />
+
+                        {!transcriptSaved && (
+                            <p className="text-xs text-amber-600 mt-4">
+                                Click "Generate AI Suggestions" to save the transcript. You can finish after it is saved.
+                            </p>
+                        )}
 
                         <button
                             type="button"
-                            onClick={() => setStep("done")}
-                            className="w-full mt-5 border border-slate-300 text-slate-700 p-3 rounded-lg font-medium"
+                            onClick={() => transcriptSaved && setStep("done")}
+                            disabled={!transcriptSaved}
+                            className={`w-full mt-3 border p-3 rounded-lg font-medium ${
+                                transcriptSaved
+                                    ? "border-slate-300 text-slate-700 hover:bg-slate-100"
+                                    : "border-slate-200 text-slate-400 cursor-not-allowed"
+                            }`}
                         >
                             Finish
                         </button>
@@ -5090,13 +5140,15 @@ function CallPanel({
                             Save Call and Generate Follow-up
                         </button>
 
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="w-full mt-3 text-slate-500"
-                        >
-                            Cancel
-                        </button>
+                        {!callInProgress && (
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="w-full mt-3 text-slate-500"
+                            >
+                                Cancel
+                            </button>
+                        )}
                     </form>
                 )}
 
@@ -6812,7 +6864,7 @@ function AIHistoryPage() {
 // AI ASSISTANT 2 (copied from first App.jsx)
 // ======================================
 
-function AIAssistant2({ customers, user, locked = false }) {
+function AIAssistant2({ customers, user, locked = false, onSaved }) {
     const [customerId, setCustomerId] = useState(locked && customers[0] ? customers[0].id : "");
     const [conversation, setConversation] = useState("");
     const [answer, setAnswer] = useState("");
@@ -6886,6 +6938,9 @@ setAnswer(generatedAnswer);
 
 // Show successful save message
 setSavedMessage("Conversation saved successfully!");
+
+// Tell the parent (Call panel) that the transcript is saved
+if (onSaved) onSaved(newRecord);
 
 
         } catch (err) {
