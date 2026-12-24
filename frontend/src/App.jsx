@@ -2982,11 +2982,33 @@ function CustomerViewModal({
                 className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4"
                 onClick={e => e.stopPropagation()}
             >
-                <CustomerDetailsCard
-                    customer={customer}
-                    actions={actions}
-                    belowActions={belowActions}
-                />
+                {viewOnly ? (
+                    // Done: name header, then only the call history (click a History to see it)
+                    <div className="mb-4 rounded-2xl border border-slate-900 p-4">
+                        <p className="text-lg font-bold text-slate-900 break-words">
+                            {customer.name}
+                        </p>
+                        <p className="mt-1 text-sm text-slate-500">
+                            Last call: {calls[0]?.outcome || "—"}
+                            {calls[0]?.date && ` · ${new Date(calls[0].date).toLocaleString(undefined, {
+                                day: "numeric",
+                                month: "short",
+                                year: "numeric",
+                                hour: "numeric",
+                                minute: "2-digit"
+                            })}`}
+                        </p>
+
+                        {actions}
+                        {belowActions}
+                    </div>
+                ) : (
+                    <CustomerDetailsCard
+                        customer={customer}
+                        actions={actions}
+                        belowActions={belowActions}
+                    />
+                )}
 
                 {viewOnly && (
                     <div className="mb-4 rounded-2xl border border-slate-200 p-4">
