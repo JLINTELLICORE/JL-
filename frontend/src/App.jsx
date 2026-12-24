@@ -2902,8 +2902,6 @@ function CustomerViewModal({
 }) {
     // True while a Yes call is open and not yet saved (see CallPanel)
     const [callLocked, setCallLocked] = useState(false);
-    // Done: call history is hidden until the rep clicks it
-    const [historyOpen, setHistoryOpen] = useState(false);
 
     // Done mode: oldest call first (History list)
     const callHistories = [...calls].reverse();
@@ -2992,17 +2990,6 @@ function CustomerViewModal({
                 />
 
                 {viewOnly && (
-                    <button
-                        type="button"
-                        onClick={() => setHistoryOpen(open => !open)}
-                        className="mb-4 flex w-full items-center justify-between rounded-2xl border border-slate-200 p-4 text-[11px] font-bold uppercase tracking-wider text-blue-600 hover:bg-blue-50"
-                    >
-                        <span>Call history ({calls.length})</span>
-                        <span>{historyOpen ? "Hide" : "Show"}</span>
-                    </button>
-                )}
-
-                {viewOnly && historyOpen && (
                     <div className="mb-4 rounded-2xl border border-slate-200 p-4 space-y-3">
                         <p className="text-sm font-medium text-slate-700">
                             Call history ({calls.length})
