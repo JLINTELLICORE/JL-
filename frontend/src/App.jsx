@@ -2965,6 +2965,11 @@ function CustomerViewModal({
                 <Mail size={15} />
                 Email
             </button>
+            {underReview && (
+                <p className="col-span-3 text-sm font-semibold text-red-600">
+                    Call is disabled: this customer has a Callback Reassignment request waiting for Manager review.
+                </p>
+            )}
         </div>
     );
 
