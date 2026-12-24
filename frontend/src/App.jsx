@@ -2900,15 +2900,16 @@ function CustomerViewModal({
     onSms,
     onEmail
 }) {
-    const [pickedCall, setPickedCall] = useState(null);
     // True while a Yes call is open and not yet saved (see CallPanel)
     const [callLocked, setCallLocked] = useState(false);
     // Done: call history is hidden until the rep clicks it
     const [historyOpen, setHistoryOpen] = useState(false);
 
-    // Done mode: History 1 = first call. Opens on the latest one.
+    // Done mode: oldest call first (History list)
     const callHistories = [...calls].reverse();
-    const shownCall = calls.includes(pickedCall) ? pickedCall : calls[0];
+    // Which History button is open (null = none)
+    const [historyPick, setHistoryPick] = useState(null);
+    const pickedHistory = historyPick !== null ? callHistories[historyPick] || null : null;
 
     // Done mode: Call / SMS / Email come back when the latest call was
     // Callback Requested, No Answer or Interested.
@@ -3002,48 +3003,64 @@ function CustomerViewModal({
                 )}
 
                 {viewOnly && historyOpen && (
-                    <div className="mb-4 rounded-2xl border border-slate-200 p-4">
+                    <div className="mb-4 rounded-2xl border border-slate-200 p-4 space-y-3">
+                        <p className="text-sm font-medium text-slate-700">
+                            Call history ({calls.length})
+                        </p>
 
                         {calls.length === 0 ? (
                             <p className="text-sm text-slate-400">No calls recorded.</p>
                         ) : (
-                            <div className="space-y-3">
-                                <HistoryTabs
-                                    items={callHistories}
-                                    selected={shownCall}
-                                    onSelect={setPickedCall}
-                                    dateOf={call => call.date}
-                                />
-
-                                {[shownCall].map(call => (
-                                    <div
-                                        key={call.id}
-                                        className="rounded-xl border border-slate-200 p-3"
-                                    >
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                            <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
-                                                {call.outcome}
+                            <>
+                                <div className="flex flex-wrap gap-2">
+                                    {callHistories.map((call, index) => (
+                                        <button
+                                            key={call.id ?? index}
+                                            type="button"
+                                            aria-pressed={historyPick === index}
+                                            onClick={() => setHistoryPick(historyPick === index ? null : index)}
+                                            className={`rounded-xl border px-4 py-2 text-left transition-colors ${
+                                                historyPick === index
+                                                    ? "border-blue-600 bg-blue-600 text-white"
+                                                    : "border-slate-200 bg-white text-slate-700 hover:border-blue-300"
+                                            }`}
+                                        >
+                                            <span className="block text-sm font-semibold">History {index + 1}</span>
+                                            <span className={`block text-xs ${historyPick === index ? "text-blue-100" : "text-slate-500"}`}>
+                                                {formatCallbackTime(call.date)}
                                             </span>
+                                        </button>
+                                    ))}
+                                </div>
 
-                                            <span className="text-xs text-slate-400">
-                                                {new Date(call.date).toLocaleString(undefined, {
-                                                    day: "numeric",
-                                                    month: "short",
-                                                    year: "numeric",
-                                                    hour: "numeric",
-                                                    minute: "2-digit"
-                                                })}
-                                            </span>
-                                        </div>
+                                {pickedHistory ? (
+                                    <dl className="rounded-xl border border-slate-200 bg-white text-sm divide-y divide-slate-100">
+                                        {[
+                                            ["Outcome", pickedHistory.outcome],
+                                            ["Call time", formatCallbackTime(pickedHistory.date)],
+                                            ...(pickedHistory.requestedCallbackAt
+                                                ? [["Requested callback", formatCallbackTime(pickedHistory.requestedCallbackAt)]]
+                                                : []),
+                                            ...(pickedHistory.customerMessage
+                                                ? [["Customer's message", pickedHistory.customerMessage]]
+                                                : [])
+                                        ].map(([label, value]) => (
+                                            <div key={label} className="flex gap-4 px-4 py-2.5">
+                                                <dt className="w-32 shrink-0 text-slate-500">{label}</dt>
+                                                <dd className="min-w-0 break-words font-medium text-slate-800">{value}</dd>
+                                            </div>
+                                        ))}
 
-                                        {call.notes && (
-                                            <div className="mt-2 text-sm">
-                                                <FormattedCallNotes notes={call.notes} />
+                                        {pickedHistory.notes && (
+                                            <div className="px-4 py-2.5">
+                                                <FormattedCallNotes notes={pickedHistory.notes} />
                                             </div>
                                         )}
-                                    </div>
-                                ))}
-                            </div>
+                                    </dl>
+                                ) : (
+                                    <p className="text-sm text-slate-500">Click a history to see its details.</p>
+                                )}
+                            </>
                         )}
                     </div>
                 )}
