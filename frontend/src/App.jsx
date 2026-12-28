@@ -47,10 +47,12 @@ import {
     YAxis,
     CartesianGrid,
     Tooltip,
-    Legend
+    Legend,
+    LabelList
 } from "recharts";
 import {
     CHART_COLORS,
+    CHART_UI,
     OUTCOME_COLORS,
     GRID_PROPS,
     X_AXIS_PROPS,
@@ -3068,6 +3070,45 @@ function CustomerViewModal({
     );
 }
 
+const CUSTOMERS_PER_PAGE = 30;
+
+// "< 1-30 of 740 >" buttons of the customer list.
+function CustomerPager({ page, total, onPage }) {
+    if (total <= CUSTOMERS_PER_PAGE) return null;
+
+    const last = Math.ceil(total / CUSTOMERS_PER_PAGE) - 1;
+    const from = page * CUSTOMERS_PER_PAGE + 1;
+    const to = Math.min(from + CUSTOMERS_PER_PAGE - 1, total);
+    const buttonClass =
+        "border border-slate-300 rounded-lg p-2 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed";
+
+    return (
+        <div className="flex items-center gap-3">
+            <button
+                type="button"
+                aria-label={`Previous ${CUSTOMERS_PER_PAGE} customers`}
+                disabled={page === 0}
+                onClick={() => onPage(page - 1)}
+                className={buttonClass}
+            >
+                <ChevronRight size={18} className="rotate-180" />
+            </button>
+            <span className="text-sm text-slate-600 tabular-nums whitespace-nowrap">
+                {from}–{to} of {total}
+            </span>
+            <button
+                type="button"
+                aria-label={`Next ${CUSTOMERS_PER_PAGE} customers`}
+                disabled={page >= last}
+                onClick={() => onPage(page + 1)}
+                className={buttonClass}
+            >
+                <ChevronRight size={18} />
+            </button>
+        </div>
+    );
+}
+
 function CustomerTable({
     customers,
     showCallActions = false,
@@ -3079,6 +3120,17 @@ function CustomerTable({
     onAttendDone
 }) {
     const showDetailsButton = showCallActions || managerView;
+
+    // 30 customers at a time, highest propensity first. The page number is limited to the
+    // last page, because the list can become shorter after a refresh.
+    const [pageIndex, setPageIndex] = useState(0);
+    const page = Math.min(
+        pageIndex,
+        Math.max(0, Math.ceil(customers.length / CUSTOMERS_PER_PAGE) - 1)
+    );
+    const pageCustomers = [...customers]
+        .sort((a, b) => (Number(b.propensity) || 0) - (Number(a.propensity) || 0))
+        .slice(page * CUSTOMERS_PER_PAGE, (page + 1) * CUSTOMERS_PER_PAGE);
 
     const [viewCustomer, setViewCustomer] = useState(null);
     // Which customer has the call panel open inside View details
@@ -3164,6 +3216,7 @@ function CustomerTable({
                     Customer List
                 </h3>
 
+                <CustomerPager page={page} total={customers.length} onPage={setPageIndex} />
             </div>
 
             {/* Scrolls sideways only on very narrow screens; on desktop it always fits */}
@@ -3185,9 +3238,7 @@ function CustomerTable({
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-                    {[...customers]
-                        .sort((a, b) => b.propensity - a.propensity)
-                        .map(customer => {
+                    {pageCustomers.map(customer => {
                             // Today tab: today's call. Done tab: the latest call ever recorded.
                             const todayCall = viewOnly
                                 ? callsOfCustomer(callLogs, customer.id)[0] || null
@@ -3283,6 +3334,10 @@ function CustomerTable({
                         })}
                 </tbody>
             </table>
+            </div>
+
+            <div className="flex justify-end mt-4">
+                <CustomerPager page={page} total={customers.length} onPage={setPageIndex} />
             </div>
 
             {/* VIEW DETAILS POPUP (blue card first, then Call / SMS / Email) */}
@@ -7326,6 +7381,27 @@ function PerformancePanel({ customers, user }) {
     })).filter(item => item.value > 0);
 
     // ----------------------------------
+    // PRODUCT DATA (customers and average propensity score of each product)
+    // ----------------------------------
+
+    const productMap = new Map();
+    customers.forEach(customer => {
+        const label = String(customer.product_interest || "").trim() || "No product";
+        const key = label.toLowerCase(); // "personal loan" = "Personal Loan"
+        const item = productMap.get(key) || { name: label, value: 0, scoreSum: 0 };
+        item.value += 1;
+        item.scoreSum += Number(customer.propensity) || 0;
+        productMap.set(key, item);
+    });
+
+    const productData = [...productMap.values()]
+        .map(item => {
+            const score = Math.round(item.scoreSum / item.value);
+            return { ...item, score, label: `${item.value} (avg score ${score}%)` };
+        })
+        .sort((a, b) => b.value - a.value);
+
+    // ----------------------------------
     // TEAM PERFORMANCE DATA
     // ----------------------------------
 
@@ -7789,6 +7865,72 @@ function PerformancePanel({ customers, user }) {
                     )}
 
                 </div>
+
+            </div>
+
+            {/* CUSTOMERS BY PRODUCT */}
+
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+
+                <h3 className="text-lg font-bold text-slate-900">
+                    Customers by Product
+                </h3>
+
+                <p className="text-sm text-slate-500 mb-4">
+                    Number of customers and average propensity score for each product
+                </p>
+
+                {productData.length > 0 ? (
+                    <div style={{ height: productData.length * 46 + 16 }}>
+
+                        <ResponsiveContainer width="100%" height="100%">
+                            <BarChart
+                                data={productData}
+                                layout="vertical"
+                                margin={{ top: 0, right: 150, bottom: 0, left: 0 }}
+                            >
+
+                                <XAxis type="number" hide allowDecimals={false} />
+
+                                <YAxis
+                                    type="category"
+                                    dataKey="name"
+                                    width={120}
+                                    {...X_AXIS_PROPS}
+                                />
+
+                                <Tooltip
+                                    {...TOOLTIP_PROPS}
+                                    formatter={(value, _name, item) => [
+                                        `${value} (average score ${item.payload.score}%)`,
+                                        "Customers"
+                                    ]}
+                                />
+
+                                <Bar
+                                    dataKey="value"
+                                    name="Customers"
+                                    fill={CHART_COLORS.primary}
+                                    radius={[0, 4, 4, 0]}
+                                    barSize={20}
+                                >
+                                    <LabelList
+                                        dataKey="label"
+                                        position="right"
+                                        fill={CHART_UI.text}
+                                        fontSize={12}
+                                    />
+                                </Bar>
+
+                            </BarChart>
+                        </ResponsiveContainer>
+
+                    </div>
+                ) : (
+                    <p className="text-center text-slate-400 text-sm">
+                        No customers available.
+                    </p>
+                )}
 
             </div>
 

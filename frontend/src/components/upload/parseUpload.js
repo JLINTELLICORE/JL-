@@ -237,6 +237,18 @@ function cleanPhone(raw) {
     return { value, state: "fixed", why: parts.length ? `Removed ${joinParts(parts)}` : "Tidied the phone number" };
 }
 
+// Same rule as phoneProblem in backend/services/customerDiff.js.
+// "" = correct, otherwise the message to show.
+export function phoneProblem(raw) {
+    const s = clean(raw);
+    if (!s) return "Phone number is missing";
+    if (/[^\d\s\-+().]/.test(s)) return "Phone number can only have digits";
+    const local = s.replace(/\D/g, "").replace(/^(?:0091|091|91|0)(?=\d{10}$)/, "");
+    if (local.length !== 10) return `Phone number must have 10 digits (this one has ${local.length})`;
+    if (!/^[6-9]/.test(local)) return "Phone number must start with 6, 7, 8 or 9";
+    return "";
+}
+
 function cleanEmail(raw) {
     const s = tidy(raw);
     if (s === "") return { value: "", state: "ok" };

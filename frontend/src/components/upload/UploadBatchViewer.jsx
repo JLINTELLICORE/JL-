@@ -10,7 +10,7 @@ const OUTCOME = {
     unchanged: { label: "Unchanged",         row: "bg-white",         bar: "border-l-slate-300",   badge: "bg-slate-100 text-slate-600 border-slate-200",      dot: "bg-slate-400" },
     kept:      { label: "Kept existing",     row: "bg-violet-50/70",  bar: "border-l-violet-500",  badge: "bg-violet-100 text-violet-800 border-violet-200",   dot: "bg-violet-500" },
     skipped:   { label: "Duplicate / skipped", row: "bg-orange-50/80", bar: "border-l-orange-500", badge: "bg-orange-100 text-orange-800 border-orange-200",   dot: "bg-orange-500" },
-    failed:    { label: "Failed",            row: "bg-rose-50/80",    bar: "border-l-rose-500",    badge: "bg-rose-100 text-rose-800 border-rose-200",         dot: "bg-rose-500" }
+    failed:    { label: "Invalid",           row: "bg-rose-50/80",    bar: "border-l-rose-500",    badge: "bg-rose-100 text-rose-800 border-rose-200",         dot: "bg-rose-500" }
 };
 const ORDER = ["added", "updated", "unchanged", "kept", "skipped", "failed"];
 const PAGE_SIZE = 10;

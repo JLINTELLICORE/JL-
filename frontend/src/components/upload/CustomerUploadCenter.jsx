@@ -8,7 +8,7 @@ import {
 import API from "../../api";
 import { flushSync, refreshFromDatabase } from "../../dataSync";
 import UploadBatchViewer from "./UploadBatchViewer";
-import { parseUploadFile, preprocessRow, formatBytes, canonicalOf, EXPECTED_COLS, REQUIRED_COLS } from "./parseUpload";
+import { parseUploadFile, preprocessRow, phoneProblem, formatBytes, canonicalOf, EXPECTED_COLS, REQUIRED_COLS } from "./parseUpload";
 
 // ------------------------------------------------------------------ helpers
 const STEPS = ["File Selected", "File Validation", "Duplicate Detection", "Review Changes", "Customer Score", "Upload Completed"];
@@ -36,7 +36,7 @@ const STATUS_META = {
     changed:   { label: "Changed",     cls: "bg-amber-50 text-amber-700 border-amber-200" },
     conflict:  { label: "Conflict",    cls: "bg-orange-50 text-orange-700 border-orange-200" },
     duplicate: { label: "Duplicate",   cls: "bg-slate-100 text-slate-500 border-slate-200" },
-    failed:    { label: "Failed",      cls: "bg-rose-50 text-rose-700 border-rose-200" },
+    failed:    { label: "Invalid",     cls: "bg-rose-50 text-rose-700 border-rose-200" },
     // after the upload has been saved
     added:     { label: "Added",       cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
     updated:   { label: "Updated",     cls: "bg-blue-50 text-blue-700 border-blue-200" },
@@ -180,7 +180,19 @@ function ChangeHistory({ entries }) {
     );
 }
 
-function Cell({ value, field, history, pending, notes }) {
+function Cell({ value, field, history, pending, notes, errors }) {
+    // A wrong value is never shown like a normal one: red box, with the reason under it.
+    const problem = errors?.[field];
+    if (problem) {
+        return (
+            <span className="block">
+                <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-100 px-1.5 py-0.5 font-medium text-rose-800">
+                    <XCircle size={13} className="shrink-0" /> {fmtValue(field, value)}
+                </span>
+                <span className="mt-1 block max-w-[180px] whitespace-normal text-xs leading-snug text-rose-700">{problem}</span>
+            </span>
+        );
+    }
     const entries = [...(pending || []), ...(history || [])].filter((h) => h.field === field);
     const note = notes?.[field];
     const text = fmtValue(field, value);
@@ -411,17 +423,43 @@ const EDIT_FIELDS = [
     ["name", "Customer Name", "text"], ["phone", "Phone Number", "text"], ["email", "Email", "email"],
     ["monthly_income", "Salary (monthly)", "number"], ["employment_type", "Occupation", "text"], ["city", "Location", "text"],
     ["age", "Age", "number"], ["credit_score", "Credit Score", "number"], ["product_interest", "Product Interest", "text"],
-    ["requested_amount", "Requested Amount", "number"], ["preferred_time", "Preferred Time", "text"], ["interest", "Interest", "text"]
+    ["requested_amount", "Requested Amount", "number"], ["preferred_time", "Preferred Time", "text"], ["interest", "Interest", "text"],
+    ["has_credit_card", "Has Credit Card", "yesno"], ["has_fixed_deposit", "Has Fixed Deposit", "yesno"], ["has_loan", "Has Loan", "yesno"],
+    ["occupation_type", "Occupation Type", "text"], ["annual_income", "Annual Income", "number"], ["tenure_years", "Tenure (years)", "number"],
+    ["credit_bureau_score", "Credit Bureau Score", "number"], ["avg_balance", "Average Balance", "number"],
+    ["fd_page_visits_30d", "FD Page Visits (30 days)", "number"], ["salary_account", "Salary Account", "yesno"],
+    ["bureau_max_dpd_12m", "Bureau Max DPD (12 months)", "number"]
 ];
+const REQUIRED_FLAGS = ["has_credit_card", "has_fixed_deposit", "has_loan"];
 
-function validateEdit(v) {
+// Saved yes / no values are true / false; files have yes / no. The form uses yes / no for both.
+const formValues = (initial) => {
+    const out = { ...initial };
+    EDIT_FIELDS.filter(([, , type]) => type === "yesno").forEach(([f]) => {
+        const s = String(out[f] ?? "").trim().toLowerCase();
+        out[f] = ["yes", "true"].includes(s) ? "yes" : ["no", "false"].includes(s) ? "no" : "";
+    });
+    return out;
+};
+
+// Same rules as cleanRow in backend/services/customerDiff.js, so a wrong value is marked while typing.
+function validateEdit(v, needsId) {
     const e = {};
-    if (!String(v.name ?? "").trim()) e.name = "Name is required";
-    const ph = String(v.phone ?? "").replace(/\D/g, "");
-    if (!ph) e.phone = "Phone is required";
-    else if (ph.length < 7 || ph.length > 15) e.phone = "Enter a valid phone number";
-    if (String(v.email ?? "").trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v.email).trim())) e.email = "Enter a valid email";
-    [["monthly_income", 0, 1e9], ["requested_amount", 0, 1e9], ["age", 0, 120], ["credit_score", 0, 900]].forEach(([f, lo, hi]) => {
+    const text = (f) => String(v[f] ?? "").trim();
+    if (needsId && !text("customer_id")) e.customer_id = "Customer ID is missing";
+    if (!text("name")) e.name = "Name is missing";
+    else if (/\d/.test(text("name")) || !/\p{L}/u.test(text("name"))) e.name = "Name must have letters only, no numbers";
+    const phoneError = phoneProblem(v.phone);
+    if (phoneError) e.phone = phoneError;
+    if (!text("email")) e.email = "Email is missing";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text("email"))) e.email = "Email address is not valid";
+    [["city", "Location"], ["employment_type", "Occupation"], ["occupation_type", "Occupation Type"]].forEach(([f, label]) => {
+        if (text(f) && !/\p{L}/u.test(text(f))) e[f] = `${label} must be text, not a number`;
+    });
+    REQUIRED_FLAGS.forEach((f) => { if (!text(f)) e[f] = "Choose yes or no"; });
+    [["monthly_income", 0, 1e9], ["requested_amount", 0, 1e9], ["age", 0, 120], ["credit_score", 0, 900],
+     ["annual_income", 0, 1e9], ["tenure_years", 0, 100], ["credit_bureau_score", 0, 900], ["avg_balance", 0, 1e9],
+     ["fd_page_visits_30d", 0, 1e6], ["bureau_max_dpd_12m", 0, 1e6]].forEach(([f, lo, hi]) => {
         const s = String(v[f] ?? "").trim();
         if (s === "") return;
         const n = Number(s.replace(/[₹,\s]/g, ""));
@@ -430,11 +468,12 @@ function validateEdit(v) {
     return e;
 }
 
-function EditModal({ initial, title, busy, serverError, allowId, notice, problemFields = [], onSave, onCancel }) {
+function EditModal({ initial: given, title, busy, serverError, allowId, notice, problemFields = [], onSave, onCancel }) {
     const fieldList = allowId ? [["customer_id", "Customer ID", "text"], ...EDIT_FIELDS] : EDIT_FIELDS;
+    const [initial] = useState(() => formValues(given));
     const [vals, setVals] = useState(initial);
-    const [touched, setTouched] = useState(false);
-    const errors = validateEdit(vals);
+    const errors = validateEdit(vals, allowId);
+    const errorCount = Object.keys(errors).length;
     const modified = fieldList.filter(([f]) => String(vals[f] ?? "") !== String(initial[f] ?? ""));
     return (
         <div className="fixed inset-0 z-[80] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={onCancel}>
@@ -454,7 +493,7 @@ function EditModal({ initial, title, busy, serverError, allowId, notice, problem
                 <div className="p-6 overflow-y-auto grid gap-4 sm:grid-cols-2">
                     {fieldList.map(([f, label, type]) => {
                         const isMod = String(vals[f] ?? "") !== String(initial[f] ?? "");
-                        const err = touched && errors[f];
+                        const err = errors[f];
                         const clashes = !isMod && problemFields.includes(f);
                         return (
                             <label key={f} className="block text-sm">
@@ -463,27 +502,31 @@ function EditModal({ initial, title, busy, serverError, allowId, notice, problem
                                     {isMod && <span className="text-[10px] font-bold uppercase rounded bg-amber-100 text-amber-700 px-1.5 py-0.5">modified</span>}
                                     {clashes && <span className="text-[11px] font-semibold rounded bg-orange-100 text-orange-700 px-1.5 py-0.5">in conflict</span>}
                                 </span>
-                                <input
-                                    type={type === "number" ? "text" : type}
-                                    inputMode={type === "number" ? "decimal" : undefined}
-                                    value={vals[f] ?? ""}
-                                    onChange={(e) => setVals((s) => ({ ...s, [f]: e.target.value }))}
-                                    className={`mt-1 w-full rounded-lg border px-3 py-2 outline-none transition-shadow focus:ring-2 ${
-                                        err ? "border-rose-400 focus:ring-rose-200" : isMod ? "border-amber-300 bg-amber-50/50 focus:ring-amber-200" : clashes ? "border-orange-400 bg-orange-50/50 focus:ring-orange-200" : "border-slate-300 focus:ring-blue-200"}`}
-                                />
-                                {err && <span className="text-xs text-rose-600">{errors[f]}</span>}
+                                {(() => {
+                                    const shared = {
+                                        value: vals[f] ?? "",
+                                        "aria-invalid": Boolean(err),
+                                        onChange: (e) => setVals((s) => ({ ...s, [f]: e.target.value })),
+                                        className: `mt-1 w-full rounded-lg border px-3 py-2 outline-none transition-shadow focus:ring-2 ${
+                                            err ? "border-rose-400 bg-rose-50 focus:ring-rose-200" : isMod ? "border-amber-300 bg-amber-50/50 focus:ring-amber-200" : clashes ? "border-orange-400 bg-orange-50/50 focus:ring-orange-200" : "border-slate-300 focus:ring-blue-200"}`
+                                    };
+                                    return type === "yesno"
+                                        ? <select {...shared}><option value="">Not given</option><option value="yes">Yes</option><option value="no">No</option></select>
+                                        : <input {...shared} type={type === "number" ? "text" : type} inputMode={type === "number" ? "decimal" : undefined} />;
+                                })()}
+                                {err && <span className="mt-1 block text-xs font-medium text-rose-700">Invalid: {err}</span>}
                             </label>
                         );
                     })}
                 </div>
                 {serverError && <p className="mx-6 mb-3 rounded-lg bg-rose-50 text-rose-700 text-sm p-3">{serverError}</p>}
                 <div className="px-6 py-4 border-t flex items-center justify-between gap-3">
-                    <span className="text-xs text-slate-500">{modified.length ? `${modified.length} field(s) modified` : "No changes yet"}</span>
+                    <span className={`text-xs ${errorCount ? "font-medium text-rose-700" : "text-slate-500"}`}>{errorCount ? `Fix ${errorCount} invalid value(s) to save` : modified.length ? `${modified.length} field(s) modified` : "No changes yet"}</span>
                     <div className="flex gap-2">
                         <button onClick={onCancel} disabled={busy} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
                         <button
-                            disabled={busy || !modified.length}
-                            onClick={() => { setTouched(true); if (Object.keys(errors).length === 0) onSave(vals, modified.map(([f]) => f)); }}
+                            disabled={busy || !modified.length || errorCount > 0}
+                            onClick={() => onSave(vals, modified.map(([f]) => f))}
                             className="brand-gradient rounded-lg px-5 py-2 text-sm font-semibold disabled:opacity-50"
                         >
                             {busy ? "Saving…" : "Save"}
@@ -513,6 +556,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
     const [uploads, setUploads] = useState([]);
     const [reanalysing, setReanalysing] = useState(false);
     const [resolved, setResolved] = useState({});         // rowNo -> true when an edit fixed a conflict / repeat / invalid row
+    const [excluded, setExcluded] = useState({});         // rowNo -> true when the manager chose to leave a problem row out
     const [scoreShown, setScoreShown] = useState(false);  // visual "Customer Score" step only
 
     // table state
@@ -556,7 +600,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
 
     function reset() {
         setPhase("idle"); setFailedAt(null); setFile(null); setParsed(null); setProblem(null); setApiProblem("");
-        setAnalysis(null); setDecisions({}); setSummary(null); setStored({}); setHistory({}); setResolved({}); setScoreShown(false);
+        setAnalysis(null); setDecisions({}); setSummary(null); setStored({}); setHistory({}); setResolved({}); setExcluded({}); setScoreShown(false);
         setQ(""); setStatusFilter("all"); setPage(0);
         if (inputRef.current) inputRef.current.value = "";
     }
@@ -660,6 +704,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
         return {
             ...r, status, fileStatus: r.status, d, pending, hist: history[r.customerId] || [], reason: out?.reason || r.reasons?.join(". "),
             notes: notesByRow[r.rowNo] || {},
+            errors: live ? null : r.fieldErrors,
             resolved: !out && !!resolved[r.rowNo]
         };
     }), [records, outcomeByRow, stored, history, notesByRow, resolved]);
@@ -669,7 +714,10 @@ export default function CustomerUploadCenter({ onRefresh }) {
     // A repeat with the same Customer ID and the same values loses no data, so it does not count as left out.
     const isExactRepeat = (r) => r.fileStatus === "duplicate" && r.conflictFields?.includes("customer_id");
     const leftOut = tableRows.filter((r) => ["skipped", "failed"].includes(r.status) && !isExactRepeat(r));
-    const problemCount = tableRows.filter((r) => PROBLEM_STATUSES.includes(r.status) && !isExactRepeat(r)).length;
+    // Rows that are still wrong. "Complete Upload" stays disabled until each one is fixed or left out.
+    const isProblem = (r) => PROBLEM_STATUSES.includes(r.status) && !isExactRepeat(r);
+    const problemRows = tableRows.filter((r) => isProblem(r) && !excluded[r.rowNo]);
+    const excludedCount = tableRows.filter((r) => isProblem(r) && excluded[r.rowNo]).length;
     const resultRows = summary ? [...tableRows.filter((r) => !leftOut.includes(r)), ...leftOut] : [];
 
     const visible = useMemo(() => {
@@ -744,6 +792,7 @@ export default function CustomerUploadCenter({ onRefresh }) {
                     if (resolved[x.rowNo] || PROBLEM_STATUSES.includes(before[x.rowNo])) nextResolved[x.rowNo] = true;
                 });
                 setResolved(nextResolved);
+                setExcluded((old) => ({ ...old, [r.rowNo]: false })); // an edited row is checked again
 
                 const now = data.records.find((x) => x.rowNo === r.rowNo);
                 if (now && PROBLEM_STATUSES.includes(now.status)) {
@@ -968,13 +1017,13 @@ export default function CustomerUploadCenter({ onRefresh }) {
                                     return (
                                         <tr key={r.rowNo} className={`border-t border-slate-100 transition-colors hover:bg-slate-50/80 ${r.resolved ? "bg-emerald-50/60" : r.status === "failed" ? "bg-rose-50/40" : ""}`}>
                                             <td className="px-3 py-3 font-mono text-xs text-slate-700">{r.d.customerId || "—"}<RowCleaned notes={r.notes} /></td>
-                                            <td className="px-3 py-3 font-medium text-slate-900"><Cell value={r.d.name} field="name" history={hist} pending={r.pending} notes={r.notes} /></td>
-                                            <td className="px-3 py-3 whitespace-nowrap"><Cell value={r.d.phone} field="phone" history={hist} pending={r.pending} notes={r.notes} /></td>
-                                            <td className="px-3 py-3"><Cell value={r.d.email} field="email" history={hist} pending={r.pending} notes={r.notes} /></td>
-                                            <td className="px-3 py-3 whitespace-nowrap"><Cell value={r.d.salary} field="monthly_income" history={hist} pending={r.pending} notes={r.notes} /></td>
-                                            <td className="px-3 py-3"><Cell value={r.d.occupation} field="employment_type" history={hist} pending={r.pending} notes={r.notes} /></td>
-                                            <td className="px-3 py-3"><Cell value={r.d.location} field="city" history={hist} pending={r.pending} notes={r.notes} /></td>
-                                            <td className="px-3 py-3 tabular-nums"><Cell value={r.d.propensity === "" ? "" : `${r.d.propensity}`} field="propensity_score_demo" history={hist} pending={r.pending} notes={r.notes} /></td>
+                                            <td className="px-3 py-3 font-medium text-slate-900"><Cell value={r.d.name} field="name" history={hist} pending={r.pending} notes={r.notes} errors={r.errors} /></td>
+                                            <td className="px-3 py-3 whitespace-nowrap"><Cell value={r.d.phone} field="phone" history={hist} pending={r.pending} notes={r.notes} errors={r.errors} /></td>
+                                            <td className="px-3 py-3"><Cell value={r.d.email} field="email" history={hist} pending={r.pending} notes={r.notes} errors={r.errors} /></td>
+                                            <td className="px-3 py-3 whitespace-nowrap"><Cell value={r.d.salary} field="monthly_income" history={hist} pending={r.pending} notes={r.notes} errors={r.errors} /></td>
+                                            <td className="px-3 py-3"><Cell value={r.d.occupation} field="employment_type" history={hist} pending={r.pending} notes={r.notes} errors={r.errors} /></td>
+                                            <td className="px-3 py-3"><Cell value={r.d.location} field="city" history={hist} pending={r.pending} notes={r.notes} errors={r.errors} /></td>
+                                            <td className="px-3 py-3 tabular-nums"><Cell value={r.d.propensity === "" ? "" : `${r.d.propensity}`} field="propensity_score_demo" history={hist} pending={r.pending} notes={r.notes} errors={r.errors} /></td>
                                             <td className="px-3 py-3">
                                                 <div title={r.reason || ""} className="flex flex-wrap items-center gap-1.5">
                                                     {r.resolved && (
@@ -983,10 +1032,11 @@ export default function CustomerUploadCenter({ onRefresh }) {
                                                         </span>
                                                     )}
                                                     <StatusBadge status={r.status} />
+                                                    {!summary && excluded[r.rowNo] && isProblem(r) && <span className="text-xs font-medium text-slate-600">Left out</span>}
                                                 </div>
                                                 {r.resolved && <p className="mt-1 text-[11px] text-emerald-700 max-w-[220px] leading-snug">{RESOLVED_TEXT[r.status]}</p>}
                                                 {r.reason && ["failed", "conflict", "duplicate", "skipped"].includes(r.status) && (
-                                                    <p className="mt-1 text-[11px] text-slate-500 max-w-[220px] leading-snug">{r.reason}</p>
+                                                    <p className={`mt-1 text-[11px] max-w-[220px] leading-snug ${r.status === "failed" ? "text-rose-700" : "text-slate-500"}`}>{r.reason}</p>
                                                 )}
                                             </td>
                                             <td className="px-3 py-3 text-right">
@@ -995,6 +1045,11 @@ export default function CustomerUploadCenter({ onRefresh }) {
                                                         <Pencil size={12} /> Edit
                                                     </button>
                                                 ) : <span className="text-slate-300">—</span>}
+                                                {phase === "review" && isProblem(r) && (
+                                                    <button onClick={() => setExcluded((old) => ({ ...old, [r.rowNo]: !old[r.rowNo] }))} className="mt-1.5 block ml-auto whitespace-nowrap text-xs font-medium text-blue-700 hover:underline">
+                                                        {excluded[r.rowNo] ? "Include again" : "Leave out"}
+                                                    </button>
+                                                )}
                                             </td>
                                         </tr>
                                     );
@@ -1019,29 +1074,42 @@ export default function CustomerUploadCenter({ onRefresh }) {
 
             {/* COMPLETE BAR: what will happen to each row, then the button */}
             {(phase === "review" || phase === "committing") && counts && (
-                <div className="sticky bottom-3 z-20 rounded-2xl bg-white card-shadow border border-slate-200 p-4">
-                    {undecided.length === 0 && readyRows.length > 0 && (
-                        <ul className="mb-3 max-h-36 overflow-y-auto border-b border-slate-100 pb-2" aria-label="Rows ready to upload">
-                            {readyRows.slice(0, MAX_LISTED).map((r) => {
+                <div className="rounded-2xl bg-white card-shadow border border-slate-200 p-4">
+                    {(problemRows.length > 0 || (undecided.length === 0 && readyRows.length > 0)) && (
+                        <ul className="mb-3 max-h-72 overflow-y-auto border-b border-slate-100 pb-2" aria-label="What will happen to each row">
+                            {problemRows.slice(0, MAX_LISTED).map((r) => (
+                                <ResultLine key={r.rowNo} rec={r} tone="warn">
+                                    <span className="text-rose-700">{r.status === "failed" ? "is invalid" : "has a problem"}: {r.reason}</span>
+                                </ResultLine>
+                            ))}
+                            {undecided.length === 0 && readyRows.slice(0, MAX_LISTED).map((r) => {
                                 const choice = decisions[r.rowNo];
                                 if (r.status === "new") return <ResultLine key={r.rowNo} rec={r}>will be added as a new customer</ResultLine>;
                                 if (choice === "update") return <ResultLine key={r.rowNo} rec={r}>will be updated: <FieldChanges diffs={r.diffs} /></ResultLine>;
                                 return <ResultLine key={r.rowNo} rec={r} tone="none">{choice === "keep" ? "keeps its existing information" : "will be skipped"}</ResultLine>;
                             })}
-                            {readyRows.length > MAX_LISTED && <li className="py-1.5 text-sm text-slate-500">and {readyRows.length - MAX_LISTED} more rows, listed in the table above</li>}
+                            {undecided.length === 0 && readyRows.length > MAX_LISTED && <li className="py-1.5 text-sm text-slate-500">and {readyRows.length - MAX_LISTED} more rows, listed in the table above</li>}
                         </ul>
                     )}
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-sm text-slate-600">
+                            {problemRows.length > 0 && (
+                                <span className="block font-medium text-rose-700">
+                                    {problemRows.length} row(s) have wrong values. Press Edit in the table to fix them, or leave them out.{" "}
+                                    {phase === "review" && (
+                                        <button type="button" onClick={() => setExcluded((old) => ({ ...old, ...Object.fromEntries(problemRows.map((r) => [r.rowNo, true])) }))} className="text-blue-700 hover:underline">
+                                            Leave out all {problemRows.length}
+                                        </button>
+                                    )}
+                                </span>
+                            )}
                             {undecided.length > 0
                                 ? <><b className="text-amber-700">{undecided.length}</b> changed customer(s) still need a decision.</>
                                 : <>Ready: <b>{counts.new}</b> new will be added{changed.length ? <>, <b>{changed.filter((r) => decisions[r.rowNo] === "update").length}</b> will be updated</> : null}.</>}
-                            {problemCount > 0 && (
-                                <span className="text-amber-700"> {problemCount} row(s) will be left out unless you fix them.</span>
-                            )}
+                            {excludedCount > 0 && <span> {excludedCount} row(s) will be left out.</span>}
                         </p>
-                        <button onClick={commit} disabled={phase === "committing" || undecided.length > 0 || (counts.new === 0 && changed.length === 0)}
-                            className="brand-gradient inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-sm font-semibold disabled:opacity-50">
+                        <button onClick={commit} disabled={phase === "committing" || reanalysing || problemRows.length > 0 || undecided.length > 0 || (counts.new === 0 && changed.length === 0)}
+                            className="brand-gradient inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
                             {phase === "committing" ? <><Loader2 size={16} className="animate-spin" /> Saving…</> : <>Complete Upload <ArrowRight size={16} /></>}
                         </button>
                     </div>

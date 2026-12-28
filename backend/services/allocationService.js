@@ -129,8 +129,39 @@ async function runAllocation(repo, { trigger = "manual-run", actorId = null, dry
 // ---------------------------------------------------------------------------
 // Manager: manual transfer / edit (with optional lock)
 // ---------------------------------------------------------------------------
-async function transferCustomers(repo, { customerIds, toRepId = null, reason, lock, actorId, now = new Date() }) {
-    const ids = cleanIds(customerIds);
+//
+// When the chosen rep would go over the daily limit (30), nothing is refused. The rep's own
+// customers and the newly chosen ones are ranked together by propensity and only the best 30
+// stay. The rest of the rep's customers go back to "Not assigned"; a chosen customer that is
+// not in the best 30 simply stays where it was.
+// Returns null when there is enough room and no ranking is needed.
+function rankForLimit({ customers, ids, target, limit }) {
+    const chosen = new Set(ids);
+    const mine = customers.filter((c) => c.assignedTo === target && !isFinished(c));
+    const incoming = customers.filter((c) => chosen.has(c.id) && (c.assignedTo || null) !== target && !isFinished(c));
+    if (!incoming.length || mine.length + incoming.length <= limit) return null;
+
+    // Customers with an open callback never leave their rep, so they always keep their place.
+    const fixed = mine.filter((c) => c.isCallback);
+    const ranked = [...mine.filter((c) => !c.isCallback), ...incoming].sort((a, b) =>
+        (Number(b.score) || 0) - (Number(a.score) || 0) ||
+        Number(chosen.has(b.id)) - Number(chosen.has(a.id)) ||      // same score: the manager's choice wins
+        new Date(a.createdAt || 0) - new Date(b.createdAt || 0) ||
+        String(a.id).localeCompare(String(b.id))
+    );
+    const kept = new Set(ranked.slice(0, Math.max(0, limit - fixed.length)).map((c) => c.id));
+    return {
+        compared: mine.length + incoming.length,
+        released: mine.filter((c) => !c.isCallback && !kept.has(c.id)),
+        notAdded: incoming.filter((c) => !kept.has(c.id))
+    };
+}
+
+const brief = (c) => ({ id: c.id, name: c.name, score: Number(c.score) || 0 });
+
+// preview = true: work everything out and return it, but change nothing.
+async function transferCustomers(repo, { customerIds, toRepId = null, reason, lock, actorId, preview = false, now = new Date() }) {
+    let ids = cleanIds(customerIds);
     const why = cleanReason(reason);
     const target = toRepId ? String(toRepId) : null;
     const finalLock = typeof lock === "boolean" ? lock : Boolean(target);
@@ -153,27 +184,43 @@ async function transferCustomers(repo, { customerIds, toRepId = null, reason, lo
             );
         }
 
+        let limit = null;
+        let ranking = null;
         if (target) {
             if (!ctx.reps.includes(target)) throw new AllocationError(400, "INVALID_REP", "Unknown sales representative.");
             if (ctx.onLeave.has(target)) throw new AllocationError(409, "REP_ON_LEAVE", "That representative is on approved leave today.");
             assertHandlesProduct(ctx, ids.map((id) => byId.get(id)).filter((c) => (c.assignedTo || null) !== target), target);
 
-            // Daily limit: a rep can only be given `threshold` customers per day (30),
-            // also when a teammate is on leave.
-            const limit = repCapacity({ reps: ctx.reps, availableReps: ctx.availableReps, threshold: ctx.setting.threshold });
-            const current = activeLoad(ctx.customers, target);
-            const incoming = ids.filter((id) => {
-                const c = byId.get(id);
-                return (c.assignedTo || null) !== target && !isFinished(c);
-            }).length;
-            if (incoming && current + incoming > limit) {
-                const repName = ctx.repUsers.find((r) => r.id === target)?.name || target;
-                throw new AllocationError(
-                    409, "DAILY_LIMIT_REACHED",
-                    `${repName} already has ${current} customer(s) to call today. The daily limit is ${limit}, so ${incoming} more cannot be added.`,
-                    { limit, current, incoming, repId: target }
-                );
-            }
+            // Daily limit: a rep never has more than `threshold` customers (30), also when a
+            // teammate is on leave. Over the limit, only the best 30 by propensity stay.
+            limit = repCapacity({ reps: ctx.reps, availableReps: ctx.availableReps, threshold: ctx.setting.threshold });
+            ranking = rankForLimit({ customers: ctx.customers, ids, target, limit });
+        }
+
+        // Take the customers who did not make the best 30 out of this change.
+        const released = ranking?.released || [];
+        const notAdded = ranking?.notAdded || [];
+        const out = new Set([...released, ...notAdded].map((c) => c.id));
+        ids = ids.filter((id) => !out.has(id));
+
+        const result = {
+            limit,
+            compared: ranking?.compared ?? null,
+            added: ids.map((id) => byId.get(id)).filter((c) => (c.assignedTo || null) !== target).map(brief),
+            released: released.map(brief),
+            notAdded: notAdded.map(brief)
+        };
+        if (preview) return { preview: true, moved: result.added.length, ...result };
+
+        if (released.length) {
+            const text = `Outside the best ${limit} by propensity after a manager change, moved to Not assigned`;
+            await tx.moveCustomers(
+                released.map((c) => ({ customerId: c.id, from: target, to: null, reason: text })),
+                { override: "manual", actorId, trigger: "manager-transfer-ranked", isManual: true, details: { locked: false } }
+            );
+            // Unlock them, otherwise the automatic allocation could never assign them again.
+            const locked = released.filter((c) => c.isLocked).map((c) => c.id);
+            if (locked.length) await tx.setLock(locked, false, { actorId, reason: text, now });
         }
 
         const moves = [];
@@ -205,7 +252,7 @@ async function transferCustomers(repo, { customerIds, toRepId = null, reason, lo
             })));
         }
 
-        return { moved: moves.length, lockChanged: lockChanges.length, locked: finalLock };
+        return { moved: moves.length, lockChanged: lockChanges.length, locked: finalLock, ...result };
     });
 }
 

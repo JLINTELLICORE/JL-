@@ -3,6 +3,9 @@
 //   * Two views: "Assigned to reps" (one column per rep) and "Not assigned" (opened by its button).
 //   * Tick any number of customers, then press "Change representative". Only then does the
 //     window open, offering ONLY representatives who handle each customer's product.
+//   * A representative who already has 30 can still be chosen. The server then ranks their
+//     customers and the chosen ones together by propensity and keeps the best 30. The window
+//     shows who comes in and who goes back to "Not assigned" before anything is moved.
 //
 // The product rules come from the server (backend/config/productRoutes.js), which checks
 // every move again (product, leave and the daily limit).
@@ -87,6 +90,24 @@ function CustomerRow({ customer, checked, onTick, tag, showProduct = false }) {
     );
 }
 
+// Names with their score, used in the "best 30" explanation.
+function ScoreList({ title, list }) {
+    if (!list.length) return null;
+    return (
+        <div>
+            <p className="font-semibold text-slate-900">{title} ({list.length})</p>
+            <ul className="mt-1 max-h-28 overflow-y-auto">
+                {list.map(c => (
+                    <li key={c.id} className="flex justify-between gap-3 pr-2">
+                        <span className="min-w-0 break-words">{c.name}</span>
+                        <span className="tabular-nums font-medium">{c.score}%</span>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}
+
 export default function ProductAllocation({ customers, limits, onRefresh }) {
     const [view, setView] = useState("assigned"); // "assigned" | "unassigned"
     const [search, setSearch] = useState("");
@@ -99,6 +120,8 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
+    // Answer of the server for the current choice: { key, byRep: { repId: result }, error }
+    const [preview, setPreview] = useState({ key: "", byRep: {}, error: "" });
 
     // Keep the page in step with the database.
     useEffect(() => {
@@ -182,25 +205,23 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
             .reduce((sum, g) => sum + moversOf(g, id).length, 0);
 
     // Why this group cannot go to this representative ("" = it can).
-    function blockedReason(group, id, chosen) {
+    function blockedReason(id) {
         const info = repInfo(id);
         if (!info) return "Login not created";
         if (!info.available) return "On leave";
-        // Same rule as before: a representative who has 30 cannot take anyone else.
-        const load = loadOf(id) + usedByOthers(id, group.key, chosen);
-        const limit = limitFor(limits, id);
-        if (load >= limit) return "Daily limit reached";
-        if (load + moversOf(group, id).length > limit) {
-            return `Daily limit: only ${limit - load} more can be added`;
-        }
         return "";
     }
+
+    // false = the representative would go over the limit, so the best 30 are kept.
+    const hasRoom = (group, id, chosen) =>
+        loadOf(id) + usedByOthers(id, group.key, chosen) + moversOf(group, id).length <= limitFor(limits, id);
 
     function openWindow() {
         const chosen = {};
         groups.forEach(g => {
-            const free = g.reps.find(id => !blockedReason(g, id, chosen));
-            if (free) chosen[g.key] = free;
+            const usable = g.reps.filter(id => !blockedReason(id));
+            const pick = usable.find(id => hasRoom(g, id, chosen)) || usable[0];
+            if (pick) chosen[g.key] = pick;
         });
         setTargets(chosen);
         setError("");
@@ -212,41 +233,76 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
     }
 
     // Only groups with a valid choice are moved; the rest stay ticked.
-    const ready = groups.filter(g => targets[g.key] && !blockedReason(g, targets[g.key], targets));
-    const moveCount = ready.reduce((sum, g) => sum + moversOf(g, targets[g.key]).length, 0);
+    const ready = groups.filter(g => targets[g.key] && !blockedReason(targets[g.key]));
+
+    // One request per representative.
+    const byRep = new Map();
+    ready.forEach(g => {
+        const id = targets[g.key];
+        byRep.set(id, [...(byRep.get(id) || []), ...moversOf(g, id)]);
+    });
+
+    // Ask the server what this choice would do. The preview changes nothing.
+    const choiceKey = open
+        ? JSON.stringify([...byRep].map(([id, list]) => [id, list.map(c => String(c.id))]))
+        : "";
+    useEffect(() => {
+        if (!choiceKey) return undefined;
+        let alive = true;
+        Promise.all(
+            JSON.parse(choiceKey).map(async ([toRepId, customerIds]) => [
+                toRepId,
+                (await API.post("/allocation-manager/transfer-preview", { customerIds, toRepId })).data
+            ])
+        )
+            .then(list => { if (alive) setPreview({ key: choiceKey, byRep: Object.fromEntries(list), error: "" }); })
+            .catch(e => {
+                if (alive) {
+                    setPreview({
+                        key: choiceKey,
+                        byRep: {},
+                        error: e?.response?.data?.message || "Could not check the daily limit. Close this window and try again."
+                    });
+                }
+            });
+        return () => { alive = false; };
+    }, [choiceKey]);
+
+    const checking = open && byRep.size > 0 && preview.key !== choiceKey;
+    const results = preview.key === choiceKey ? Object.entries(preview.byRep) : [];
+    const moveCount = results.reduce((sum, [, r]) => sum + r.added.length, 0);
 
     async function confirmMove() {
-        if (!moveCount || busy) return;
+        if (!moveCount || busy || checking) return;
         setBusy(true);
         setError("");
-
-        // One request per representative; the server moves each request completely or not at all.
-        const byRep = new Map();
-        ready.forEach(g => {
-            const id = targets[g.key];
-            byRep.set(id, [...(byRep.get(id) || []), ...moversOf(g, id)]);
-        });
 
         const done = [];
         let failed = "";
         try {
             await flushSync(); // finish pending browser -> database saves first
             for (const [id, list] of byRep) {
-                await API.post("/allocation-manager/transfer", {
+                const res = await API.post("/allocation-manager/transfer", {
                     customerIds: list.map(c => String(c.id)),
                     toRepId: id,
                     reason: "Changed by manager",
                     lock: true // otherwise the next automatic run would move them back
                 });
-                done.push([id, list]);
+                done.push([id, res.data]);
             }
         } catch (e) {
             failed = e?.response?.data?.message || e?.message || "Could not change the representative.";
         }
 
         if (done.length) {
-            setTicked(done.flatMap(([, list]) => list), false);
-            setMessage(done.map(([id, list]) => `${plural(list.length)} moved to ${repName(id)}`).join(". ") + ".");
+            setTicked(done.flatMap(([, r]) => r.added), false);
+            setMessage(
+                done.map(([id, r]) =>
+                    `${plural(r.added.length)} moved to ${repName(id)}` +
+                    (r.released.length ? `, ${r.released.length} moved to Not assigned` : "") +
+                    (r.notAdded.length ? `, ${r.notAdded.length} not moved (score too low)` : "")
+                ).join(". ") + "."
+            );
         }
         setError(failed);
         if (!failed) setOpen(false);
@@ -465,7 +521,8 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                                             .join(", ")}
                                     </p>
                                     {g.reps.map(id => {
-                                        const blocked = blockedReason(g, id, targets);
+                                        const blocked = blockedReason(id);
+                                        const full = !blocked && !hasRoom(g, id, targets);
                                         const stay = g.list.length - moversOf(g, id).length;
                                         return (
                                             <label
@@ -488,12 +545,13 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                                                         {productsOfRep(id).join(" + ")} · {loadOf(id)} customers
                                                         {stay ? ` · ${stay} already here` : ""}
                                                         {blocked ? ` · ${blocked}` : ""}
+                                                        {full ? ` · Limit ${limitFor(limits, id)}, best scores are kept` : ""}
                                                     </span>
                                                 </span>
                                             </label>
                                         );
                                     })}
-                                    {g.reps.every(id => blockedReason(g, id, targets)) && (
+                                    {g.reps.every(blockedReason) && (
                                         <p className="text-sm text-red-700 bg-red-50 rounded-lg p-3">
                                             No representative who handles {g.title} can take{" "}
                                             {g.list.length === 1 ? "this customer" : "these customers"} right now.
@@ -510,6 +568,25 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                             )}
                         </div>
 
+                        {/* WHAT WILL HAPPEN WHEN THE REPRESENTATIVE IS FULL */}
+                        <div aria-live="polite">
+                            {checking && <p className="text-sm text-slate-500 mb-4">Comparing propensity scores...</p>}
+                            {preview.key === choiceKey && preview.error && (
+                                <p className="text-sm text-red-700 bg-red-50 rounded-lg p-3 mb-4">{preview.error}</p>
+                            )}
+                            {results.filter(([, r]) => r.compared).map(([id, r]) => (
+                                <div key={id} className="border border-blue-200 bg-blue-50 rounded-xl p-4 mb-4 text-sm text-slate-700 space-y-3">
+                                    <p>
+                                        {repName(id)} can have only {r.limit} customers. {r.compared} customers were
+                                        compared by propensity score and the best {r.limit} are kept.
+                                    </p>
+                                    <ScoreList title={`Will be assigned to ${repName(id)}`} list={r.added} />
+                                    <ScoreList title="Will go back to Not assigned" list={r.released} />
+                                    <ScoreList title={`Will not be moved, score is not in the best ${r.limit}`} list={r.notAdded} />
+                                </div>
+                            ))}
+                        </div>
+
                         {error && (
                             <p role="alert" className="text-sm text-red-700 bg-red-50 rounded-lg p-3 mb-4">{error}</p>
                         )}
@@ -521,13 +598,13 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                                 disabled={busy}
                                 className="border px-5 py-2 rounded-lg flex-1 disabled:opacity-50"
                             >
-                                {moveCount ? "Cancel" : "Close"}
+                                {moveCount || checking ? "Cancel" : "Close"}
                             </button>
                             {moveCount > 0 && (
                                 <button
                                     type="button"
                                     onClick={confirmMove}
-                                    disabled={busy}
+                                    disabled={busy || checking}
                                     className="brand-gradient text-white px-5 py-2 rounded-lg flex-1 disabled:opacity-50"
                                 >
                                     {busy ? "Moving..." : `Move ${plural(moveCount)}`}

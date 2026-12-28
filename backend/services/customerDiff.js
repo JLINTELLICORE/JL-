@@ -92,16 +92,35 @@ function coerceNumber(type, raw) {
     return { value: isInt ? Math.round(n) : n, state: "ok" };
 }
 
-// Validates and normalises one uploaded row. Returns { fields, errors, warnings }.
+// A correct phone number has exactly 10 digits and starts with 6, 7, 8 or 9.
+// A country code (+91, 91, 0091) or a leading 0 in front of it is ignored.
+// Returns "" when the number is correct, otherwise the message to show.
+function phoneProblem(raw) {
+    const s = clean(raw);
+    if (!s) return "Phone number is missing";
+    if (/[^\d\s\-+().]/.test(s)) return "Phone number can only have digits";
+    const local = digits(s).replace(/^(?:0091|091|91|0)(?=\d{10}$)/, "");
+    if (local.length !== 10) return `Phone number must have 10 digits (this one has ${local.length})`;
+    if (!/^[6-9]/.test(local)) return "Phone number must start with 6, 7, 8 or 9";
+    return "";
+}
+
+// Validates and normalises one uploaded row. Returns { fields, errors, warnings, fieldErrors }.
+// fieldErrors = { column: message } so the screen can mark the exact value that is wrong.
 function cleanRow(raw) {
     const errors = [];
+    const fieldErrors = {};
+    const fail = (field, message) => {
+        errors.push(message);
+        fieldErrors[field] ||= message;
+    };
     const warnings = [];
     const fields = {};
     const src = raw && typeof raw === "object" ? raw : {};
 
     const customerId = clean(src.customer_id);
     fields.customer_id = customerId;
-    if (!customerId) errors.push("Customer ID is missing");
+    if (!customerId) fail("customer_id", "Customer ID is missing");
 
     // keep every canonical column plus any extra columns the file had
     Object.keys(src).forEach((k) => {
@@ -113,13 +132,17 @@ function cleanRow(raw) {
     fields.email = clean(src.email).toLowerCase();
     fields.phone = clean(src.phone);
 
-    if (!fields.name) errors.push("Name is missing");
-    if (!fields.email) errors.push("Email is missing");
-    const ph = digits(fields.phone);
-    if (!ph) errors.push("Phone number is missing");
-    else if (ph.length < 7 || ph.length > 15) errors.push("Phone number is not valid");
+    if (!fields.name) fail("name", "Name is missing");
+    else if (/\d/.test(fields.name) || !/\p{L}/u.test(fields.name)) fail("name", "Name must have letters only, no numbers");
+    if (!fields.email) fail("email", "Email is missing");
+    const phoneError = phoneProblem(fields.phone);
+    if (phoneError) fail("phone", phoneError);
+    ["city", "employment_type", "occupation_type"].forEach((f) => {
+        const v = clean(src[f]);
+        if (v && !/\p{L}/u.test(v)) fail(f, `${FIELDS[f].label} must be text, not a number`);
+    });
     if (fields.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email)) {
-        errors.push("Email address is not valid");
+        fail("email", "Email address is not valid");
     }
 
     // yes / no fields
@@ -127,8 +150,8 @@ function cleanRow(raw) {
         const r = coerceBool(src[f]);
         fields[f] = r.value;
         if (COMPULSORY_FLAGS.includes(f)) {
-            if (r.state === "empty") errors.push(`${FIELDS[f].label} is missing (enter yes or no)`);
-            else if (r.state === "invalid") errors.push(`${FIELDS[f].label} must be yes or no`);
+            if (r.state === "empty") fail(f, `${FIELDS[f].label} is missing (enter yes or no)`);
+            else if (r.state === "invalid") fail(f, `${FIELDS[f].label} must be yes or no`);
         } else if (r.state === "invalid") {
             warnings.push(`${FIELDS[f].label} was not yes or no and was left blank`);
         }
@@ -139,7 +162,7 @@ function cleanRow(raw) {
         if (!NUMERIC.has(type) || fields[f] === undefined) return;
         const r = coerceNumber(type, fields[f]);
         if (r.state === "invalid") {
-            if (type === "percent") errors.push("Propensity score must be a number from 0 to 100");
+            if (type === "percent") fail(f, "Propensity score must be a number from 0 to 100");
             else warnings.push(`${FIELDS[f].label} was not a valid number and was left blank`);
         }
         fields[f] = r.value;
@@ -151,7 +174,7 @@ function cleanRow(raw) {
         errors.push(`Only ${filled.length} of the 9 detail fields have a valid value; at least ${MIN_DETAIL_FIELDS} are needed`);
     }
 
-    return { fields, errors, warnings };
+    return { fields, errors, warnings, fieldErrors };
 }
 
 // Value in "comparison form" so that "70000", 70000 and "₹70,000" count as equal.
@@ -336,7 +359,7 @@ function classifyRows(rows, existingList) {
 
     return rows.map((raw, i) => {
         const rowNo = i + 2; // header row + 1-based, same numbering the manager sees in Excel
-        const { fields, errors, warnings } = cleanRow(raw);
+        const { fields, errors, warnings, fieldErrors } = cleanRow(raw);
         const base = { rowNo, warnings, reasons: [], diffs: [], blanks: [], existing: null, matchedOn: null };
 
         if (errors.length) {
@@ -344,6 +367,7 @@ function classifyRows(rows, existingList) {
                 ...base,
                 status: "failed",
                 reasons: errors,
+                fieldErrors,
                 display: display(fields),
                 customerId: fields.customer_id || ""
             };
@@ -466,6 +490,7 @@ module.exports = {
     DETAIL_FIELDS,
     MIN_DETAIL_FIELDS,
     coerceBool,
+    phoneProblem,
     cleanRow,
     norm,
     compareFields,

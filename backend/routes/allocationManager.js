@@ -83,6 +83,17 @@ router.post("/transfer", wrap((req) =>
     })
 ));
 
+// Same input as /transfer. Returns who would come in and who would leave, and changes nothing.
+router.post("/transfer-preview", wrap((req) =>
+    svc.transferCustomers(repo, {
+        customerIds: req.body?.customerIds,
+        toRepId: req.body?.toRepId || null,
+        reason: "Preview",
+        preview: true,
+        actorId: req.user.id
+    })
+));
+
 router.post("/lock", wrap((req) =>
     svc.setLocks(repo, {
         customerIds: req.body?.customerIds,
