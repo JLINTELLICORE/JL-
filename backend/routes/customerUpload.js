@@ -177,7 +177,8 @@ router.post("/commit", async (req, res) => {
                             await tx.customer.update({
                                 where: { id: row.id },
                                 // owner, status, lock state and call data are deliberately NOT touched.
-                                data: { ...columnsForPatch(patch), details: doc }
+                                data: { ...columnsForPatch(patch), details: doc },
+                                select: { id: true } // old customers have empty compulsory columns, so do not read them back
                             });
                             diffs.forEach((d) =>
                                 changeRows.push({
@@ -478,7 +479,8 @@ router.patch("/customers/:id", async (req, res) => {
                 const doc = { ...applyFields(row.details, patch), lastUpdatedAt: new Date().toISOString() };
                 await tx.customer.update({
                     where: { id: row.id },
-                    data: { ...columnsForPatch(patch), details: doc }
+                    data: { ...columnsForPatch(patch), details: doc },
+                    select: { id: true } // old customers have empty compulsory columns, so do not read them back
                 });
                 await tx.customerChange.createMany({
                     data: diffs.map((d) => ({

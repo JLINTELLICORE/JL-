@@ -30,10 +30,11 @@ async function saveOne(cfg, key, incoming, ctx, req, merge) {
     }
 
     const model = prisma[cfg.model];
+    const select = cfg.select;   // columns to read (undefined = all)
     let doc = incoming;
 
     if (merge) {
-        const existing = await model.findUnique({ where: { id: key } });
+        const existing = await model.findUnique({ where: { id: key }, select });
         if (existing) {
             const base = cfg.docField ? existing[cfg.docField] || {} : existing;
             doc = { ...base, ...incoming };
@@ -49,6 +50,20 @@ async function saveOne(cfg, key, incoming, ctx, req, merge) {
     // (e.g. a customer's owner is controlled by the allocation service).
     const updateData = { ...data };
     (cfg.updateOmit || []).forEach((col) => delete updateData[col]);
+
+    // Tables with compulsory columns: update an existing row without touching those columns,
+    // and create a new row only when every compulsory value is there.
+    if (cfg.missingForCreate) {
+        (cfg.keepWhenEmpty || []).forEach((col) => { if (updateData[col] === null) delete updateData[col]; });
+        const updated = await model.updateMany({ where: { id: key }, data: updateData });
+        if (updated.count) return { ok: true };
+
+        const createData = { ...data, ...cfg.createOnly(doc) };
+        const missing = cfg.missingForCreate(createData);
+        if (missing.length) return { ok: false, reason: `Compulsory value missing: ${missing.join(", ")}` };
+        await model.createMany({ data: [{ id: key, ...createData }] });
+        return { ok: true };
+    }
 
     await model.upsert({
         where: { id: key },
@@ -123,7 +138,7 @@ function crudRouter(cfg) {
                         ? cfg.orderBy(req)
                         : cfg.orderBy || [{ createdAt: "asc" }, { id: "asc" }];
 
-                const rows = await model().findMany({ where: filterOf(req), orderBy });
+                const rows = await model().findMany({ where: filterOf(req), orderBy, select: cfg.select });
                 res.json(rows.map(toClient));
             } catch (err) {
                 fail(res, err);
@@ -135,7 +150,8 @@ function crudRouter(cfg) {
         router.get("/:id", async (req, res) => {
             try {
                 const row = await model().findFirst({
-                    where: { AND: [{ id: req.params.id }, filterOf(req)] }
+                    where: { AND: [{ id: req.params.id }, filterOf(req)] },
+                    select: cfg.select
                 });
                 if (!row) return res.status(404).json({ message: "Not found" });
                 res.json(toClient(row));
@@ -158,7 +174,7 @@ function crudRouter(cfg) {
                 const result = await saveOne(cfg, key, { ...body, id: body.id ?? key }, ctx, req, false);
                 if (!result.ok) return res.status(400).json({ message: result.reason });
 
-                const row = await model().findUnique({ where: { id: key } });
+                const row = await model().findUnique({ where: { id: key }, select: cfg.select });
                 res.status(201).json(toClient(row));
             } catch (err) {
                 fail(res, err);
@@ -174,7 +190,7 @@ function crudRouter(cfg) {
                 const result = await saveOne(cfg, key, req.body, ctx, req, true);
                 if (!result.ok) return res.status(400).json({ message: result.reason });
 
-                const row = await model().findUnique({ where: { id: key } });
+                const row = await model().findUnique({ where: { id: key }, select: cfg.select });
                 res.json(toClient(row));
             } catch (err) {
                 fail(res, err);
