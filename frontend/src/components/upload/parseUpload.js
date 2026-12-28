@@ -7,9 +7,13 @@ export const EXPECTED_COLS = [
     "monthly_income", "credit_score", "existing_products", "product_interest",
     "requested_amount", "website_visits", "website_time_seconds",
     "days_since_last_contact", "interest", "preferred_time", "lead_status",
-    "propensity_score_demo", "propensity_tier_demo"
+    "propensity_score_demo", "propensity_tier_demo",
+    // schema change: compulsory flags + the nine detail fields
+    "has_credit_card", "has_fixed_deposit", "has_loan",
+    "occupation_type", "annual_income", "tenure_years", "credit_bureau_score",
+    "avg_balance", "fd_page_visits_30d", "salary_account", "bureau_max_dpd_12m"
 ];
-export const REQUIRED_COLS = ["name", "phone"];   // customer_id is strongly recommended (see warnings)
+export const REQUIRED_COLS = ["customer_id", "name", "email", "phone", "has_credit_card", "has_fixed_deposit", "has_loan"];
 export const SUPPORTED_EXT = ["csv", "tsv", "txt", "json", "xlsx", "xls", "xlsm", "xlsb", "ods", "db", "sqlite", "sqlite3"];
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 
@@ -17,7 +21,10 @@ export const COLUMN_TYPES = {
     age: "age", credit_score: "credit", website_visits: "int",
     website_time_seconds: "int", days_since_last_contact: "int",
     monthly_income: "money", requested_amount: "money",
-    propensity_score_demo: "percent"
+    propensity_score_demo: "percent",
+    annual_income: "money", avg_balance: "money", tenure_years: "decimal",
+    credit_bureau_score: "credit", fd_page_visits_30d: "int", bureau_max_dpd_12m: "int",
+    salary_account: "bool", has_credit_card: "bool", has_fixed_deposit: "bool", has_loan: "bool"
 };
 
 const ALIASES = {
@@ -126,6 +133,14 @@ function coerce(type, raw) {
     const s = tidy(raw);
     if (s === "") return { value: "", state: "ok" };
     if (PLACEHOLDERS.has(s.toLowerCase())) return { value: "", state: "removed", why: "Placeholder text, left blank" };
+
+    if (type === "bool") {
+        const t = s.toLowerCase();
+        if (["yes", "y", "true", "1"].includes(t)) return { value: "yes", state: t === "yes" ? "ok" : "fixed", why: "Read as yes" };
+        if (["no", "n", "false", "0"].includes(t)) return { value: "no", state: t === "no" ? "ok" : "fixed", why: "Read as no" };
+        // keep the raw text so the server can say exactly what is wrong (required flags are rejected there)
+        return { value: s, state: "removed", why: "Not yes or no. Enter yes or no" };
+    }
 
     const removed = [];
     let extra = "";

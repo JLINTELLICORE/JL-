@@ -7,6 +7,13 @@ const path = require("node:path");
 const http = require("node:http");
 
 const db = { customers: [], changes: [], batches: [] };
+// Valid schema-rule fields for every test customer: the three flags + all nine detail fields.
+const FULL = {
+    has_credit_card: "yes", has_fixed_deposit: "no", has_loan: "yes",
+    age: "30", occupation_type: "Salaried", annual_income: "600000", tenure_years: "3",
+    credit_bureau_score: "720", avg_balance: "50000", fd_page_visits_30d: "5",
+    salary_account: "yes", bureau_max_dpd_12m: "0"
+};
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const pick = (row, select) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k]])) : row);
 const matches = (row, where = {}) =>
@@ -75,18 +82,18 @@ const call = async (method, url, body) => {
 };
 
 const file = [
-    { customer_id: "C101", name: "Arun", email: "arun@x.com", phone: "9000000001", monthly_income: "70000" },
-    { customer_id: "C102", name: "Priya", email: "priya@x.com", phone: "9000000002", monthly_income: 35000 },
-    { customer_id: "C103", name: "Vikram", email: "vik@x.com", phone: "9000000003", monthly_income: 45000 },
-    { customer_id: "C104", name: "", phone: "1" }
+    { ...FULL, customer_id: "C101", name: "Arun", email: "arun@x.com", phone: "9000000001", monthly_income: "70000" },
+    { ...FULL, customer_id: "C102", name: "Priya", email: "priya@x.com", phone: "9000000002", monthly_income: 35000 },
+    { ...FULL, customer_id: "C103", name: "Vikram", email: "vik@x.com", phone: "9000000003", monthly_income: 45000 },
+    { ...FULL, customer_id: "C104", name: "", phone: "1" }
 ];
 
 test("full flow: analyze -> commit -> history -> edit -> re-upload", async () => {
     db.customers.push(
         { id: "C101", externalId: "C101", name: "Arun", email: "arun@x.com", phone: "9000000001", assignedToId: "S1", status: "Contacted",
-          details: { customer_id: "C101", name: "Arun", email: "arun@x.com", phone: "9000000001", monthly_income: 20000, status: "Contacted", assignedTo: "S1" } },
+          details: { ...FULL, customer_id: "C101", name: "Arun", email: "arun@x.com", phone: "9000000001", monthly_income: 20000, status: "Contacted", assignedTo: "S1" } },
         { id: "C102", externalId: "C102", name: "Priya", email: "priya@x.com", phone: "9000000002", assignedToId: null, status: "New",
-          details: { customer_id: "C102", name: "Priya", email: "priya@x.com", phone: "9000000002", monthly_income: 35000 } }
+          details: { ...FULL, customer_id: "C102", name: "Priya", email: "priya@x.com", phone: "9000000002", monthly_income: 35000 } }
     );
 
     // 1. analyze changes nothing
@@ -146,7 +153,7 @@ test("full flow: analyze -> commit -> history -> edit -> re-upload", async () =>
     const before = db.customers.length;
     const orig = customer.createMany;
     customer.createMany = async (args) => { db.customers.push({ id: "C900", externalId: "C900", name: "Racer", details: { uploadId: "other" } }); return orig(args); };
-    c = await call("POST", "/commit", { rows: [{ customer_id: "C900", name: "Racer", phone: "9555555555" }], fileName: "b.csv" });
+    c = await call("POST", "/commit", { rows: [{ ...FULL, customer_id: "C900", name: "Racer", email: "racer@x.com", phone: "9555555555" }], fileName: "b.csv" });
     customer.createMany = orig;
     assert.equal(db.customers.length, before + 1);
     assert.equal(c.body.newCustomers, 0);
@@ -162,16 +169,16 @@ test("History View: every row of an upload comes back with its colour-coded outc
     db.customers.length = 0; db.changes.length = 0; db.batches.length = 0;
     db.customers.push(
         { id: "V1", externalId: "V1", name: "Arun", email: "a@x.com", phone: "9100000001", assignedToId: null, status: "New",
-          details: { customer_id: "V1", name: "Arun", email: "a@x.com", phone: "9100000001", monthly_income: 20000 } },
+          details: { ...FULL, customer_id: "V1", name: "Arun", email: "a@x.com", phone: "9100000001", monthly_income: 20000 } },
         { id: "V2", externalId: "V2", name: "Priya", email: "p@x.com", phone: "9100000002", assignedToId: null, status: "New",
-          details: { customer_id: "V2", name: "Priya", email: "p@x.com", phone: "9100000002", monthly_income: 35000 } }
+          details: { ...FULL, customer_id: "V2", name: "Priya", email: "p@x.com", phone: "9100000002", monthly_income: 35000 } }
     );
     const rows = [
-        { customer_id: "V1", name: "Arun", email: "a@x.com", phone: "9100000001", monthly_income: 70000 },   // updated
-        { customer_id: "V2", name: "Priya", email: "p@x.com", phone: "9100000002", monthly_income: 35000 },  // unchanged
-        { customer_id: "V3", name: "Vikram", email: "v@x.com", phone: "9100000003", monthly_income: 45000 }, // added
-        { customer_id: "V3", name: "Vikram", email: "v@x.com", phone: "9100000003", monthly_income: 99999 }, // repeated in file
-        { customer_id: "V4", name: "", phone: "1" }                                                           // failed
+        { ...FULL, customer_id: "V1", name: "Arun", email: "a@x.com", phone: "9100000001", monthly_income: 70000 },   // updated
+        { ...FULL, customer_id: "V2", name: "Priya", email: "p@x.com", phone: "9100000002", monthly_income: 35000 },  // unchanged
+        { ...FULL, customer_id: "V3", name: "Vikram", email: "v@x.com", phone: "9100000003", monthly_income: 45000 }, // added
+        { ...FULL, customer_id: "V3", name: "Vikram", email: "v@x.com", phone: "9100000003", monthly_income: 99999 }, // repeated in file
+        { ...FULL, customer_id: "V4", name: "", phone: "1" }                                                           // failed
     ];
     const c = await call("POST", "/commit", { rows, fileName: "view.csv", decisions: { 2: "update" } });
     assert.equal(c.status, 200);

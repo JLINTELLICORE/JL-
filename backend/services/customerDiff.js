@@ -20,8 +20,28 @@ const FIELDS = {
     interest: { label: "Interest" },
     preferred_time: { label: "Preferred Time" },
     propensity_score_demo: { label: "Propensity Score", type: "percent" },
-    propensity_tier_demo: { label: "Propensity Tier" }
+    propensity_tier_demo: { label: "Propensity Tier" },
+    // --- schema change: compulsory flags ---
+    has_credit_card: { label: "Has Credit Card", type: "bool" },
+    has_fixed_deposit: { label: "Has Fixed Deposit", type: "bool" },
+    has_loan: { label: "Has Loan", type: "bool" },
+    // --- schema change: the nine detail fields (at least 6 must be valid) ---
+    occupation_type: { label: "Occupation Type" },
+    annual_income: { label: "Annual Income", type: "money" },
+    tenure_years: { label: "Tenure (years)", type: "decimal" },
+    credit_bureau_score: { label: "Credit Bureau Score", type: "credit" },
+    avg_balance: { label: "Average Balance", type: "money" },
+    fd_page_visits_30d: { label: "FD Page Visits (30 days)", type: "int" },
+    salary_account: { label: "Salary Account", type: "bool" },
+    bureau_max_dpd_12m: { label: "Bureau Max DPD (12 months)", type: "int" }
 };
+
+// Rules from the manager: these must always be present.
+const COMPULSORY_FLAGS = ["has_credit_card", "has_fixed_deposit", "has_loan"];
+// Of these nine, at least MIN_DETAIL_FIELDS must have a valid value (up to three may be missing).
+const DETAIL_FIELDS = ["age", "occupation_type", "annual_income", "tenure_years", "credit_bureau_score",
+    "avg_balance", "fd_page_visits_30d", "salary_account", "bureau_max_dpd_12m"];
+const MIN_DETAIL_FIELDS = 6;
 
 // Fields compared between the file and the database.
 // customer_id is the match key; lead_status is a pipeline state owned by the CRM.
@@ -44,7 +64,18 @@ const MIRRORS = {
 
 const clean = (v) => String(v ?? "").trim();
 const digits = (v) => String(v ?? "").replace(/\D/g, "");
-const NUMERIC = new Set(["age", "money", "credit", "int", "percent"]);
+const NUMERIC = new Set(["age", "money", "credit", "int", "percent", "decimal"]);
+
+// yes / no values for the flag fields. Returns { value: true|false|"", state: ok|empty|invalid }.
+const BOOL_YES = new Set(["yes", "y", "true", "1"]);
+const BOOL_NO = new Set(["no", "n", "false", "0"]);
+function coerceBool(raw) {
+    const s = clean(raw).toLowerCase();
+    if (s === "") return { value: "", state: "empty" };
+    if (BOOL_YES.has(s)) return { value: true, state: "ok" };
+    if (BOOL_NO.has(s)) return { value: false, state: "ok" };
+    return { value: "", state: "invalid" };
+}
 
 // Same rules as the browser-side checker, repeated here because the server must not trust the browser.
 function coerceNumber(type, raw) {
@@ -70,6 +101,7 @@ function cleanRow(raw) {
 
     const customerId = clean(src.customer_id);
     fields.customer_id = customerId;
+    if (!customerId) errors.push("Customer ID is missing");
 
     // keep every canonical column plus any extra columns the file had
     Object.keys(src).forEach((k) => {
@@ -82,12 +114,25 @@ function cleanRow(raw) {
     fields.phone = clean(src.phone);
 
     if (!fields.name) errors.push("Name is missing");
+    if (!fields.email) errors.push("Email is missing");
     const ph = digits(fields.phone);
     if (!ph) errors.push("Phone number is missing");
     else if (ph.length < 7 || ph.length > 15) errors.push("Phone number is not valid");
     if (fields.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email)) {
         errors.push("Email address is not valid");
     }
+
+    // yes / no fields
+    Object.keys(FIELDS).filter((f) => FIELDS[f].type === "bool").forEach((f) => {
+        const r = coerceBool(src[f]);
+        fields[f] = r.value;
+        if (COMPULSORY_FLAGS.includes(f)) {
+            if (r.state === "empty") errors.push(`${FIELDS[f].label} is missing (enter yes or no)`);
+            else if (r.state === "invalid") errors.push(`${FIELDS[f].label} must be yes or no`);
+        } else if (r.state === "invalid") {
+            warnings.push(`${FIELDS[f].label} was not yes or no and was left blank`);
+        }
+    });
 
     COMPARE_FIELDS.forEach((f) => {
         const type = FIELDS[f].type;
@@ -99,6 +144,12 @@ function cleanRow(raw) {
         }
         fields[f] = r.value;
     });
+
+    // at least MIN_DETAIL_FIELDS of the nine must hold a usable value
+    const filled = DETAIL_FIELDS.filter((f) => fields[f] !== undefined && fields[f] !== null && fields[f] !== "");
+    if (filled.length < MIN_DETAIL_FIELDS) {
+        errors.push(`Only ${filled.length} of the 9 detail fields have a valid value; at least ${MIN_DETAIL_FIELDS} are needed`);
+    }
 
     return { fields, errors, warnings };
 }
@@ -112,6 +163,10 @@ function norm(field, v) {
         return d.length > 10 ? d.slice(-10) : d;
     }
     if (type === "email") return clean(v).toLowerCase();
+    if (type === "bool") {
+        const r = coerceBool(v);
+        return r.state === "ok" ? String(r.value) : "";
+    }
     if (NUMERIC.has(type)) {
         const r = coerceNumber(type, v);
         return r.state === "ok" ? String(r.value) : "";
@@ -184,6 +239,10 @@ function buildCustomerDoc(fields, id) {
 
 // Columns of the Customer table (mirrors routes/customers.js toDb).
 const str = (v) => (v === undefined || v === null || v === "" ? null : String(v));
+const boolOrNull = (v) => {
+    const r = coerceBool(v);
+    return r.state === "ok" ? r.value : null;
+};
 const numOrNull = (v) => {
     const n = Number(v);
     return v === undefined || v === null || v === "" || !Number.isFinite(n) ? null : n;
@@ -198,7 +257,19 @@ function toColumns(doc, key) {
         propensityLevel: str(doc.interest),
         interest: str(doc.interest),
         preferredCallTime: str(doc.preferredTime),
-        status: str(doc.status) || "New"
+        status: str(doc.status) || "New",
+        hasCreditCard: boolOrNull(doc.has_credit_card) === true,
+        hasFixedDeposit: boolOrNull(doc.has_fixed_deposit) === true,
+        hasLoan: boolOrNull(doc.has_loan) === true,
+        age: numOrNull(doc.age),
+        occupationType: str(doc.occupation_type),
+        annualIncome: numOrNull(doc.annual_income),
+        tenureYears: numOrNull(doc.tenure_years),
+        creditBureauScore: numOrNull(doc.credit_bureau_score),
+        avgBalance: numOrNull(doc.avg_balance),
+        fdPageVisits30d: numOrNull(doc.fd_page_visits_30d),
+        salaryAccount: boolOrNull(doc.salary_account),
+        bureauMaxDpd12m: numOrNull(doc.bureau_max_dpd_12m)
     };
 }
 
@@ -215,6 +286,18 @@ function columnsForPatch(patch) {
         c.propensityLevel = str(patch.interest);
     }
     if ("propensity_score_demo" in patch) c.propensityScore = numOrNull(patch.propensity_score_demo);
+    if ("has_credit_card" in patch) c.hasCreditCard = boolOrNull(patch.has_credit_card) === true;
+    if ("has_fixed_deposit" in patch) c.hasFixedDeposit = boolOrNull(patch.has_fixed_deposit) === true;
+    if ("has_loan" in patch) c.hasLoan = boolOrNull(patch.has_loan) === true;
+    if ("age" in patch) c.age = numOrNull(patch.age);
+    if ("occupation_type" in patch) c.occupationType = str(patch.occupation_type);
+    if ("annual_income" in patch) c.annualIncome = numOrNull(patch.annual_income);
+    if ("tenure_years" in patch) c.tenureYears = numOrNull(patch.tenure_years);
+    if ("credit_bureau_score" in patch) c.creditBureauScore = numOrNull(patch.credit_bureau_score);
+    if ("avg_balance" in patch) c.avgBalance = numOrNull(patch.avg_balance);
+    if ("fd_page_visits_30d" in patch) c.fdPageVisits30d = numOrNull(patch.fd_page_visits_30d);
+    if ("salary_account" in patch) c.salaryAccount = boolOrNull(patch.salary_account);
+    if ("bureau_max_dpd_12m" in patch) c.bureauMaxDpd12m = numOrNull(patch.bureau_max_dpd_12m);
     return c;
 }
 
@@ -379,6 +462,10 @@ module.exports = {
     FIELDS,
     COMPARE_FIELDS,
     EDITABLE_FIELDS,
+    COMPULSORY_FLAGS,
+    DETAIL_FIELDS,
+    MIN_DETAIL_FIELDS,
+    coerceBool,
     cleanRow,
     norm,
     compareFields,

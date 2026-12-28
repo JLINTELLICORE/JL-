@@ -28,10 +28,10 @@ model User {
 
 model Customer {
   id              String   @id @default(cuid())
-  externalId      String?  @unique
+  externalId      String   @unique   // customer_id (compulsory)
   name            String
-  email           String?
-  phone           String?
+  email           String   // compulsory
+  phone           String   // compulsory
   interest          String?
   preferredCallTime String?
   propensityScore Float?
@@ -43,6 +43,23 @@ model Customer {
   lockedById      String?
   lockedAt        DateTime?
   lockReason      String?
+
+  // Compulsory flags (no nulls allowed)
+  hasCreditCard   Boolean
+  hasFixedDeposit Boolean
+  hasLoan         Boolean
+
+  // Optional fields: at least 6 of these 9 must be filled (enforced by a CHECK constraint in the migration)
+  age                Int?
+  occupationType     String?
+  annualIncome       Float?
+  tenureYears        Float?
+  creditBureauScore  Int?
+  avgBalance         Float?
+  fdPageVisits30d    Int?
+  salaryAccount      Boolean?
+  bureauMaxDpd12m    Int?
+
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
