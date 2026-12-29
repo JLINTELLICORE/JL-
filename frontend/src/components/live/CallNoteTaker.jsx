@@ -1,12 +1,13 @@
 // "Transcript" option of a call: the microphone listens. When the rep clicks "End call",
-// the AI writes short notes and the call result page opens with the notes filled in.
+// the AI checks who said each sentence, and the call result page opens with the transcript
+// (Sales Rep: ... / Customer: ...) filled in as the call notes.
 // No sentences are suggested here.
 import { useRef, useState } from "react";
 import API from "../../api";
 import LiveCallListener from "./LiveCallListener";
-import { transcriptText } from "./liveTranscript";
+import { joinSameRole, splitSentences } from "./liveTranscript";
 
-// onDone({ lines, notes, problem }) opens the call result page.
+// onDone({ lines, problem }) opens the call result page.
 export default function CallNoteTaker({ onDone }) {
     const [status, setStatus] = useState("idle");
     const [hasLines, setHasLines] = useState(false);
@@ -15,18 +16,18 @@ export default function CallNoteTaker({ onDone }) {
     const live = useRef({ status: "idle", lines: [] });
 
     async function finish() {
-        const { lines } = live.current;
+        let lines = splitSentences(live.current.lines);
         setWriting(true);
-        let notes = "";
         let problem = "";
         try {
-            const { data } = await API.post("/ai/call-notes", { transcript: transcriptText(lines, 20000) });
-            notes = data.notes;
+            const { data } = await API.post("/ai/call-notes", { lines: lines.map(({ text, role }) => ({ text, role })) });
+            // A name that the rep changed by hand always stays.
+            lines = lines.map((l, i) => (l.fixed ? l : { ...l, role: data.roles[i] }));
         } catch (e) {
             // The call must never be lost: continue with the transcript alone.
-            problem = `${e?.response?.data?.message || "The short notes could not be written."} The full transcript is filled in below.`;
+            problem = `${e?.response?.data?.message || "The speaker names could not be checked."} The transcript is filled in, but please check who is Sales Rep and who is Customer.`;
         }
-        onDone({ lines, notes, problem });
+        onDone({ lines: joinSameRole(lines), problem });
     }
 
     function handleLines(next) {
@@ -47,7 +48,7 @@ export default function CallNoteTaker({ onDone }) {
             {writing && (
                 <div role="status" className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-700 shadow-sm">
                     <span className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
-                    Call ended. Writing the call notes...
+                    Call ended. Preparing the call notes...
                 </div>
             )}
 
@@ -67,7 +68,7 @@ export default function CallNoteTaker({ onDone }) {
                     End call
                 </button>
             ) : (
-                <button type="button" onClick={() => onDone({ lines: [], notes: "", problem: "" })}
+                <button type="button" onClick={() => onDone({ lines: [], problem: "" })}
                     className="w-full rounded-lg border border-slate-300 p-3 text-sm font-medium text-slate-700">
                     Continue without listening
                 </button>

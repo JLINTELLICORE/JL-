@@ -5096,7 +5096,7 @@ function CallPanel({
                         </p>
 
                         <p className="text-sm text-slate-500 mb-4">
-                            AI Assist: get live help while you talk to the customer. Transcript: the app listens to the call and writes the notes when it ends.
+                            AI Assist: get live help while you talk to the customer. Transcript: the app listens to the call and fills in the notes when it ends.
                         </p>
 
                         <div className="grid grid-cols-2 gap-3">
@@ -5141,13 +5141,10 @@ function CallPanel({
 
                 {step === "listen" && (
                     <CallNoteTaker
-                        onDone={({ lines, notes: aiNotes, problem }) => {
-                            // Short notes first, then the full transcript. The rep can still edit it.
+                        onDone={({ lines, problem }) => {
+                            // Only the transcript goes into the notes. The rep can still edit it.
                             setLiveLines(lines);
-                            if (lines.length) {
-                                const room = MAX_CALL_NOTES - aiNotes.length - 1;
-                                setNotes([aiNotes, transcriptText(lines, room)].filter(Boolean).join("\n"));
-                            }
+                            if (lines.length) setNotes(transcriptText(lines, MAX_CALL_NOTES));
                             setError(problem);
                             setStep("form");
                         }}
@@ -5221,6 +5218,12 @@ function CallPanel({
                             These notes are used by Intent Verification.
                         </p>
 
+                        {callMode === "transcript" && (
+                            <p className="-mt-3 mb-5 rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
+                                When you save, the AI suggestions are made automatically and stored in the Manager's AI History page.
+                            </p>
+                        )}
+
                         <button
                             type="submit"
                             className="brand-gradient text-white p-3 rounded-lg w-full"
@@ -5255,7 +5258,7 @@ function CallPanel({
                 {step === "done" && recapStatus && (
                     <div role="status" className={`mt-4 rounded-lg p-3 text-sm ${recapStatus === "failed" ? "bg-amber-50 text-amber-800" : "bg-blue-50 text-blue-800"}`}>
                         {recapStatus === "saving" && "Making the AI suggestions for the Manager..."}
-                        {recapStatus === "saved" && "AI suggestions are saved in the Manager's AI History."}
+                        {recapStatus === "saved" && "AI suggestions are done and stored in the Manager's AI History page."}
                         {recapStatus === "failed" && (
                             <>
                                 The call is saved, but the AI suggestions are not. {recapError}{" "}

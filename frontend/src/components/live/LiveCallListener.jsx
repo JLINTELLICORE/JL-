@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, Lightbulb, Mic, Square } from "lucide-react";
 import API from "../../api";
-import { addResult, customerWords, deepgramUrl, swapRoles, transcriptText } from "./liveTranscript";
+import { addResult, customerWords, deepgramUrl, roleOf, swapRoles, transcriptText } from "./liveTranscript";
 
 // Groq's free plan has a small daily limit, so do not ask more often than this.
 const SECONDS_BETWEEN_SUGGESTIONS = 10;
@@ -21,12 +21,31 @@ function micError(e) {
     return e?.response?.data?.message || "Could not start the live transcript. Please try again.";
 }
 
+// Rep on the right in blue, Customer on the left in grey, like a chat.
+// Without onSwap the words are still being spoken.
+function Bubble({ line, onSwap }) {
+    const rep = line.role === "rep";
+    return (
+        <div className={`flex ${rep ? "justify-end" : "justify-start"}`}>
+            <div className={`max-w-[85%] rounded-xl border px-4 py-3 ${rep ? "border-blue-200 bg-blue-50" : "border-slate-200 bg-slate-100"} ${onSwap ? "" : "opacity-60"}`}>
+                <div className="flex items-center justify-between gap-4">
+                    <span className={`text-xs font-bold ${rep ? "text-blue-800" : "text-slate-700"}`}>{rep ? "Rep" : "Customer"}</span>
+                    {onSwap
+                        ? <button type="button" onClick={onSwap} style={{ fontSize: 12 }} className="text-slate-500 underline hover:text-slate-800">Change to {rep ? "Customer" : "Rep"}</button>
+                        : <span className="text-xs text-slate-500">speaking...</span>}
+                </div>
+                <p className="mt-1 break-words text-sm leading-6 text-slate-900">{line.text}</p>
+            </div>
+        </div>
+    );
+}
+
 // askAI(history, isOpening) returns { suggestedLine, customerIntent, coachingTip }
 // Without askAI only the transcript is shown (used by CallNoteTaker).
 export default function LiveCallListener({ askAI, onTranscript, onActive, onStatus, stopLabel = "Stop listening" }) {
     const [status, setStatusValue] = useState("idle"); // idle | starting | listening | stopping
     const [lines, setLines] = useState([]);
-    const [interim, setInterim] = useState("");
+    const [interim, setInterim] = useState(null); // words being spoken now: { text, role }
     const [quiet, setQuiet] = useState(false);
     const [suggestion, setSuggestion] = useState(null);
     const [thinking, setThinking] = useState(false);
@@ -97,7 +116,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
             clearTimeout(live.current.timer);
             if (live.current.mounted) {
                 setStatus("idle");
-                setInterim("");
+                setInterim(null);
                 setQuiet(false);
             }
         }
@@ -117,10 +136,13 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
             setQuiet(false);
         }
         if (!data.is_final) {
-            if (text) setInterim(text);
+            if (text) {
+                const speaker = data.channel.alternatives[0].words?.at(-1)?.speaker ?? live.current.lines.at(-1)?.speaker ?? 0;
+                setInterim({ text, role: roleOf(speaker, live.current.swapped) });
+            }
             return;
         }
-        setInterim("");
+        setInterim(null);
         if (text) changeLines(addResult(live.current.lines, data, live.current.swapped));
         if (data.speech_final) autoSuggest();
     }
@@ -222,7 +244,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
         autoSuggest();
     };
     const swapOne = (id) =>
-        changeLines(live.current.lines.map((l) => (l.id === id ? { ...l, role: l.role === "rep" ? "customer" : "rep" } : l)));
+        changeLines(live.current.lines.map((l) => (l.id === id ? { ...l, role: l.role === "rep" ? "customer" : "rep", fixed: true } : l)));
 
     const on = status === "listening";
 
@@ -304,16 +326,8 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
                         </div>
 
                         <div ref={boxRef} className="max-h-80 space-y-3 overflow-y-auto">
-                            {lines.map((l) => (
-                                <div key={l.id} className="flex gap-3 text-sm">
-                                    <button type="button" onClick={() => swapOne(l.id)} title="Click to change who said this"
-                                        className={`h-6 w-20 shrink-0 rounded text-xs font-semibold ${l.role === "rep" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-800"}`}>
-                                        {l.role === "rep" ? "Rep" : "Customer"}
-                                    </button>
-                                    <p className="min-w-0 break-words leading-6 text-slate-800">{l.text}</p>
-                                </div>
-                            ))}
-                            {interim && <p className="pl-[92px] text-sm leading-6 text-slate-500">{interim}</p>}
+                            {lines.map((l) => <Bubble key={l.id} line={l} onSwap={() => swapOne(l.id)} />)}
+                            {interim && <Bubble line={interim} />}
                             {!lines.length && !interim && <p className="text-sm text-slate-500">Words will appear here when someone speaks.</p>}
                         </div>
                     </div>

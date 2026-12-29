@@ -19,9 +19,17 @@ export function deepgramUrl() {
 // The first voice is the rep, unless the rep pressed "Swap names".
 export const roleOf = (speaker, swapped) => ((speaker === 0) !== swapped ? "rep" : "customer");
 
-// Adds one finished Deepgram result. Words of the same speaker stay in one line.
+// Deepgram sometimes gives one single word in the middle of a sentence to the other voice.
+function steadySpeakers(words) {
+    return words.map((w, i) => {
+        const before = words[i - 1]?.speaker;
+        return before !== undefined && before === words[i + 1]?.speaker && w.speaker !== before ? { ...w, speaker: before } : w;
+    });
+}
+
+// Adds one finished Deepgram result. A new line starts when the voice changes or after a pause.
 export function addResult(lines, result, swapped) {
-    const words = result?.channel?.alternatives?.[0]?.words || [];
+    const words = steadySpeakers(result?.channel?.alternatives?.[0]?.words || []);
     const next = [...lines];
 
     words.forEach((w) => {
@@ -35,7 +43,22 @@ export function addResult(lines, result, swapped) {
         }
     });
 
+    if (result?.speech_final && next.length) next[next.length - 1] = { ...next[next.length - 1], closed: true };
     return next;
+}
+
+// One line for each sentence, so that a sentence can get its own speaker.
+export const splitSentences = (lines) =>
+    lines.flatMap((l) => l.text.split(/(?<=[.?!])\s+(?=[A-Z])/).map((text) => ({ ...l, text })));
+
+// Neighbouring lines of the same person become one line again.
+export function joinSameRole(lines) {
+    return lines.reduce((out, l) => {
+        const last = out[out.length - 1];
+        if (last?.role === l.role) out[out.length - 1] = { ...last, text: `${last.text} ${l.text}` };
+        else out.push({ ...l, id: out.length + 1 });
+        return out;
+    }, []);
 }
 
 export const swapRoles = (lines) =>
@@ -44,7 +67,7 @@ export const swapRoles = (lines) =>
 // "Sales Rep: ...\nCustomer: ..." — the same style that the saved call notes already use.
 // Too long: the oldest lines are removed, the latest part of the call stays.
 export function transcriptText(lines, maxLength = Infinity) {
-    const rows = lines.map((l) => `${l.role === "rep" ? "Sales Rep" : "Customer"}: ${l.text}`);
+    const rows = joinSameRole(lines).map((l) => `${l.role === "rep" ? "Sales Rep" : "Customer"}: ${l.text}`);
     let size = rows.reduce((sum, r) => sum + r.length + 1, 0);
     while (rows.length > 1 && size > maxLength) size -= rows.shift().length + 1;
     return rows.join("\n").slice(-maxLength);
