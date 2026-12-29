@@ -2357,7 +2357,7 @@ const todaysCustomers =
             <CustomerSummaryCards
                 cards={[
                     ["Today's Customers", callPlan.total, Users],
-                    ["Calls Recorded(Today)", recorded, Phone],
+                    ["Number of Customers attended today", recorded, Phone],
                     ["Pending Today", pending, ClipboardList]
                 ]}
             />
@@ -7619,7 +7619,7 @@ function PerformancePanel({ customers, user }) {
                 <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm">
                     <div className="flex justify-between">
                         <p className="text-slate-500 text-sm">
-                            Calls Recorded
+                           Total Calls Recorded (Including call backs)
                         </p>
                         <span className="bg-blue-50 text-blue-600 p-2.5 rounded-xl"><Phone size={20} /></span>
                     </div>
