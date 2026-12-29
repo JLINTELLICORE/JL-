@@ -4,6 +4,7 @@ import ProductAllocation from "./components/ProductAllocation";
 import LiveCallListener from "./components/live/LiveCallListener";
 import CallNoteTaker from "./components/live/CallNoteTaker";
 import AiOutcome from "./components/live/AiOutcome";
+import SyncStatus from "./components/SyncStatus";
 import { transcriptText } from "./components/live/liveTranscript";
 import API from "./api";
 import { loadFromDatabase, flushSync, refreshFromDatabase } from "./dataSync";
@@ -2613,6 +2614,7 @@ if (active === "Pipeline Approvals" && isSuper) {
             </aside>
 
             <main className="flex-1 min-w-0 h-screen overflow-y-auto">
+                <SyncStatus />
 
                 <header className="bg-white border-b px-5 md:px-8 py-4 flex items-center justify-between sticky top-0 z-30">
                     <div className="flex items-center gap-4">
