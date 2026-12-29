@@ -4,7 +4,7 @@ const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const Groq = require("groq-sdk");
+const { groqChat } = require("./utils/groqChat");
 
 
 const app = express();
@@ -106,13 +106,7 @@ app.post(
                 });
             }
 
-            const groq = new Groq({
-                apiKey: process.env.GROQ_API_KEY
-            });
-
-            const completion = await groq.chat.completions.create({
-                model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-
+            const answer = await groqChat({
                 
                 messages: [
     {
@@ -164,14 +158,12 @@ Suggest the next appropriate sentence for the sales representative.
     }
 ],
 
-                temperature: 0.4,
-
-                max_tokens: 700
-});
+                temperature: 0.4
+            });
 
             res.json({
                 success: true,
-                answer: completion.choices[0].message.content
+                answer
             });
 
         } catch (error) {
@@ -231,14 +223,9 @@ app.post(
             // AI PREDICTS FROM CUSTOMER NOTES ONLY.
             // savedOutcome is deliberately NOT sent to the model.
 
-            const groq = new Groq({
-                apiKey: process.env.GROQ_API_KEY
-            });
-
-            const completion = await groq.chat.completions.create({
-                model: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+            const raw = await groqChat({
                 temperature: 0.1,
-                max_tokens: 350,
+                effort: "low",
                 messages: [
                     {
                         role: "system",
@@ -295,9 +282,6 @@ Never invent customer statements.
                     }
                 ]
             });
-
-            const raw =
-                completion.choices?.[0]?.message?.content || "";
 
             const cleaned = raw
                 .replace(/```json/gi, "")
@@ -374,7 +358,9 @@ Never invent customer statements.
 
             return res.status(503).json({
                 success: false,
-                message: "Unable to verify customer intent. Please try again."
+                message: error.status === 429
+                    ? "The free Groq limit is reached. Try again later."
+                    : "Unable to verify customer intent. Please try again."
             });
         }
     }

@@ -4306,6 +4306,13 @@ function FollowupPanel({ user, onAttend, onCustomerReschedule }) {
 // CALL OUTCOME (opens from the Customers table)
 // ======================================
 
+// The rep wrote (or the microphone heard) something the AI can really analyse.
+const hasUsableNotes = call =>
+    call.outcome !== "No Answer" &&
+    String(call.notes || "").trim().length >= 20 &&
+    !/\[[^\]]+\]/.test(call.notes);
+
+// Returns "" when the check is saved, otherwise the reason why it failed.
 async function runIntentVerification(call) {
     try {
         const response = await API.post("/ai/intent-verification", {
@@ -4351,6 +4358,7 @@ async function runIntentVerification(call) {
         );
 
         saveData("crm_call_logs", updatedLogs);
+        return "";
 
     } catch (error) {
         console.error(
@@ -4368,6 +4376,7 @@ async function runIntentVerification(call) {
         );
 
         saveData("crm_call_logs", updatedLogs);
+        return error.response?.data?.message || "Unable to verify customer intent. Please try again.";
     }
 }
 const DETAIL_SECTIONS = [
@@ -4539,7 +4548,7 @@ function CallPanel({
     const [reviewNotice, setReviewNotice] = useState("");
     // "assist" (AI Assist during the call) or "transcript" (listen and write notes)
     const [callMode, setCallMode] = useState("");
-    // AI suggestions for the Manager's AI History: "" | saving | saved | failed
+    // AI suggestions for the Manager's AI History: "" | saving | saved | failed | skipped
     const [recapStatus, setRecapStatus] = useState("");
     const [recapError, setRecapError] = useState("");
     // Live transcript of this call (from the laptop microphone)
@@ -4569,10 +4578,13 @@ function CallPanel({
             ) || null
             : null;
 
-    // Transcript option: the AI suggestions are made by themselves after the call is saved.
+    // AI Assist and Transcript: the AI suggestions are made by themselves after the call is saved.
     async function saveRecap() {
         const conversation = liveLines.length ? transcriptText(liveLines, 11000) : notes.trim().slice(0, 11000);
-        if (conversation.length < 20) return; // nothing useful to analyse
+        if (conversation.length < 20) {
+            setRecapStatus("skipped"); // nothing useful to analyse
+            return;
+        }
 
         setRecapStatus("saving");
         setRecapError("");
@@ -4928,12 +4940,7 @@ function CallPanel({
 
         // Template prompts such as [e.g. ...] are not customer evidence.
         // Run AI only when the rep has entered an actual conversation summary.
-        const hasUsableNotes =
-            outcome !== "No Answer" &&   // only when the customer answered
-            newCall.notes.length >= 20 &&
-            !/\[[^\]]+\]/.test(newCall.notes);
-
-        if (hasUsableNotes) {
+        if (hasUsableNotes(newCall)) {
             runIntentVerification(newCall);
         }
 
@@ -4995,7 +5002,7 @@ function CallPanel({
                 `${previous} This customer has now asked to reschedule more than 3 times, so a reassignment request was sent to the Manager. The customer has NOT been transferred automatically.`
             );
         }
-        if (outcome !== "No Answer" && callMode === "transcript") saveRecap();
+        if (outcome !== "No Answer") saveRecap();
         setStep("done");
     }
 
@@ -5226,7 +5233,7 @@ function CallPanel({
                             These notes are used by Intent Verification.
                         </p>
 
-                        {callMode === "transcript" && (
+                        {callMode && (
                             <p className="-mt-3 mb-5 rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
                                 When you save, the AI suggestions are made automatically and stored in the Manager's AI History page.
                             </p>
@@ -5264,9 +5271,10 @@ function CallPanel({
                 )}
 
                 {step === "done" && recapStatus && (
-                    <div role="status" className={`mt-4 rounded-lg p-3 text-sm ${recapStatus === "failed" ? "bg-amber-50 text-amber-800" : "bg-blue-50 text-blue-800"}`}>
+                    <div role="status" className={`mt-4 rounded-lg p-3 text-sm ${["failed", "skipped"].includes(recapStatus) ? "bg-amber-50 text-amber-800" : "bg-blue-50 text-blue-800"}`}>
                         {recapStatus === "saving" && "Making the AI suggestions for the Manager..."}
                         {recapStatus === "saved" && "AI suggestions are done and stored in the Manager's AI History page."}
+                        {recapStatus === "skipped" && "The call notes are too short, so there are no AI suggestions for this call."}
                         {recapStatus === "failed" && (
                             <>
                                 The call is saved, but the AI suggestions are not. {recapError}{" "}
@@ -5425,9 +5433,57 @@ function IntentVerificationPanel({ user }) {
     const [filter, setFilter] = useState("All");
     const [viewLog, setViewLog] = useState(null);
         const [showNotes, setShowNotes] = useState(false);
-    useEffect(() => {
+    const [checking, setChecking] = useState(false);
+
+    function showSaved() {
         setLogs(getData("crm_call_logs"));
         setResults(getData("crm_intent_verifications"));
+    }
+
+    // Today's calls that should have an AI result but do not have one (the AI failed, or the
+    // rep closed the page too early). A new call gets one minute to finish by itself.
+    const notVerified = (allLogs, allResults) => {
+        const done = new Set(allResults.map(item => String(item.callId)));
+        return allLogs.filter(log =>
+            isSameDay(log.date) &&
+            (isManager || log.salesId === user.id) &&
+            !done.has(String(log.id)) &&
+            hasUsableNotes(log) &&
+            Date.now() - new Date(log.date).getTime() > 60000
+        );
+    };
+
+    // Gets the newest calls of all reps from the database, then checks the missing ones.
+    async function refreshAndVerify() {
+        setChecking(true);
+        setError("");
+        try {
+            await refreshFromDatabase(["crm_call_logs", "crm_intent_verifications"]);
+            showSaved();
+
+            const waiting = notVerified(getData("crm_call_logs"), getData("crm_intent_verifications"));
+            for (const call of waiting) {
+                const problem = await runIntentVerification(call);
+                showSaved();
+                if (problem) {
+                    setError(problem);
+                    break; // do not use up the AI limit with more tries
+                }
+            }
+        } catch (e) {
+            console.error("Unable to refresh intent verification:", e);
+            setError("Could not load the latest calls. Please click Refresh again.");
+        } finally {
+            setChecking(false);
+        }
+    }
+
+    const opened = useRef(false);
+    useEffect(() => {
+        if (opened.current) return;
+        opened.current = true;
+        refreshAndVerify();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const visibleLogs = logs
@@ -5788,13 +5844,11 @@ function IntentVerificationPanel({ user }) {
                     <div className="flex items-center gap-2">
                     <button
                         type="button"
-                        onClick={() => {
-                            setLogs(getData("crm_call_logs"));
-                            setResults(getData("crm_intent_verifications"));
-                        }}
-                        className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                        onClick={refreshAndVerify}
+                        disabled={checking}
+                        className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                     >
-                        Refresh
+                        {checking ? "Checking..." : "Refresh"}
                     </button>
                     <select
                         value={filter}
@@ -6586,6 +6640,18 @@ ${conversation}
         answer: response.data.answer,
         salesRepresentative: user?.name || "Sales Representative"
     };
+
+    if (!String(newRecord.answer || "").trim()) throw new Error("Empty AI answer");
+
+    // Save in the database first, so the Manager on another computer gets it for sure.
+    const saved = await API.post("/ai-history/sync?historyType=assistant", {
+        upserts: [{ key: `ai-${newRecord.id}`, doc: newRecord }],
+        deletes: []
+    });
+    if (!saved.data?.saved) {
+        console.error("AI history was not saved:", saved.data?.skipped);
+        throw new Error("AI history was not saved");
+    }
 
     const oldHistory = JSON.parse(localStorage.getItem("crescendo_ai_history") || "[]");
     localStorage.setItem("crescendo_ai_history", JSON.stringify([newRecord, ...oldHistory]));
