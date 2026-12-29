@@ -31,6 +31,7 @@ app.use("/api/activity-logs", require("./routes/activityLogs"));
 app.use("/api/users", require("./routes/users"));
 app.use("/api/upload-batches", require("./routes/uploadBatches"));
 app.use("/api/customer-upload", require("./routes/customerUpload"));
+app.use("/api/ai/speech-token", require("./routes/speech"));
 // Kaggle dataset routes
 
 const PORT = process.env.PORT || 5000;
@@ -177,7 +178,9 @@ Suggest the next appropriate sentence for the sales representative.
 
             res.status(503).json({
                 success: false,
-                message: "AI service is temporarily unavailable"
+                message: error.status === 429
+                    ? "The free Groq limit is reached. Wait a minute and try again. If it continues, today's limit is finished."
+                    : "AI service is temporarily unavailable"
             });
         }
     }

@@ -1,6 +1,8 @@
 import LoginShowcase from "./components/LoginShowcase";
 import CustomerUploadCenter from "./components/upload/CustomerUploadCenter";
 import ProductAllocation from "./components/ProductAllocation";
+import LiveCallListener from "./components/live/LiveCallListener";
+import { transcriptText } from "./components/live/liveTranscript";
 import API from "./api";
 import { loadFromDatabase, flushSync, refreshFromDatabase } from "./dataSync";
 import {
@@ -4508,6 +4510,9 @@ function CustomerDetailsCard({ customer, actions = null, belowActions = null }) 
         </div>
     );
 }
+// Long enough for the live transcript of a call
+const MAX_CALL_NOTES = 20000;
+
 function CallPanel({
     customer,
     user,
@@ -4534,6 +4539,8 @@ function CallPanel({
     const [callMode, setCallMode] = useState("");
     // Transcript recap has been generated and saved (needed before Finish)
     const [transcriptSaved, setTranscriptSaved] = useState(false);
+    // Live transcript of this call (from the laptop microphone)
+    const [liveLines, setLiveLines] = useState([]);
 
     // A Yes call stays open until its result is saved (and, for Transcript,
     // until the transcript is saved too). Closing is blocked meanwhile.
@@ -5092,11 +5099,17 @@ function CallPanel({
 
                 {step === "live" && (
                     <>
-                        <AIAssistant customers={[customer]} locked />
+                        <AIAssistant customers={[customer]} locked onTranscript={setLiveLines} />
 
                         <button
                             type="button"
-                            onClick={() => setStep("form")}
+                            onClick={() => {
+                                // The live transcript becomes the call notes. The rep can still edit it.
+                                if (liveLines.length && !notes.trim()) {
+                                    setNotes(transcriptText(liveLines, MAX_CALL_NOTES));
+                                }
+                                setStep("form");
+                            }}
                             className="w-full mt-5 brand-gradient text-white p-3 rounded-lg"
                         >
                             Continue to call result
@@ -5198,7 +5211,7 @@ function CallPanel({
                         <textarea
                             value={notes}
                             onChange={e => setNotes(e.target.value)}
-                            maxLength={3000}
+                            maxLength={MAX_CALL_NOTES}
                             placeholder="Enter the conversation summary or customer response..."
                             className="border p-3 rounded-lg w-full min-h-28 mb-2"
                         />
@@ -6079,7 +6092,9 @@ function IntentVerificationPanel({ user }) {
 // ======================================
 
 
-function AIAssistant({ customers, locked = false }) {
+function AIAssistant({ customers, locked = false, onTranscript }) {
+    // true after the microphone has started: the typing boxes are hidden then
+    const [liveCall, setLiveCall] = useState(false);
     const [customerId, setCustomerId] = useState(locked && customers[0] ? customers[0].id : "");
     const [conversation, setConversation] = useState("");
     const [customerReply, setCustomerReply] = useState("");
@@ -6219,6 +6234,17 @@ ${history}
         }
     }
 
+    // Next sentence for the live call (LiveCallListener).
+    async function askNextLine(history, isOpening) {
+        const response = await API.post("/ai/assistant", {
+            customer: selectedCustomer,
+            conversation: isOpening
+                ? "This is the beginning of a live phone call. Suggest a suitable opening sentence."
+                : `This is a live phone call. The text comes from a microphone, so some words can be wrong.\nSuggest the next sentence for the sales representative.\n\n${history}`
+        });
+        return parseAIResponse(response.data.answer);
+    }
+
     function resetConversation() {
         setDialogue([]);
         setInsight(null);
@@ -6310,8 +6336,17 @@ return (
             )}
         </div>
 
+        {/* LIVE CALL (laptop microphone) */}
+        {locked && selectedCustomer && !started && (
+            <LiveCallListener
+                askAI={askNextLine}
+                onTranscript={onTranscript}
+                onActive={() => setLiveCall(true)}
+            />
+        )}
+
         {/* INITIAL CONTEXT */}
-        {!started && (
+        {!started && !liveCall && (
             <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
                 <h3 className="text-lg font-bold text-slate-900">
                     Conversation Context
@@ -6474,7 +6509,7 @@ return (
         )}
 
         {/* EMPTY STATE */}
-        {!started && (
+        {!started && !liveCall && (
             <div className="bg-white border border-dashed border-slate-300 rounded-xl p-8 text-center">
                 <div className="w-12 h-12 mx-auto rounded-full bg-blue-50 flex items-center justify-center text-blue-600 mb-3">
                     <BrainCircuit size={24} />
