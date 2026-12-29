@@ -1,7 +1,7 @@
 // "Transcript" option of a call: the microphone listens. When the rep clicks "End call",
 // the AI checks who said each sentence, and the call result page opens with the transcript
 // (Sales Rep: ... / Customer: ...) filled in as the call notes.
-// No sentences are suggested here.
+// No sentences are suggested and the conversation is not shown while the call is running.
 import { useRef, useState } from "react";
 import API from "../../api";
 import LiveCallListener from "./LiveCallListener";
@@ -53,7 +53,7 @@ export default function CallNoteTaker({ onDone }) {
             )}
 
             <div hidden={writing}>
-                <LiveCallListener onTranscript={handleLines} onStatus={handleStatus} stopLabel="End call" />
+                <LiveCallListener onTranscript={handleLines} onStatus={handleStatus} stopLabel="End call" showTranscript={false} />
             </div>
 
             {nothingHeard && (

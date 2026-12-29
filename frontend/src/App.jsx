@@ -3,6 +3,7 @@ import CustomerUploadCenter from "./components/upload/CustomerUploadCenter";
 import ProductAllocation from "./components/ProductAllocation";
 import LiveCallListener from "./components/live/LiveCallListener";
 import CallNoteTaker from "./components/live/CallNoteTaker";
+import AiOutcome from "./components/live/AiOutcome";
 import { transcriptText } from "./components/live/liveTranscript";
 import API from "./api";
 import { loadFromDatabase, flushSync, refreshFromDatabase } from "./dataSync";
@@ -5153,22 +5154,29 @@ function CallPanel({
 
                 {step === "form" && (
                     <form onSubmit={saveCall}>
-                        <label className="block mb-2 font-medium">
-                            Call Outcome
-                        </label>
+                        <div className="mb-5 grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+                            <div>
+                                <label className="block mb-2 font-medium">
+                                    Call Outcome
+                                </label>
 
-                        <select
-                            required
-                            value={chosenOutcome}
-                            onChange={e => setChosenOutcome(e.target.value)}
-                            className="border p-3 rounded-lg w-full mb-5"
-                        >
-                            <option value="" disabled>Select</option>
-                            <option value="Interested">Interested</option>
-                            <option value="Callback Requested">Callback Requested</option>
-                            <option value="Not Interested">Not Interested</option>
-                            <option value="Sale">Sale Completed</option>
-                        </select>
+                                <select
+                                    required
+                                    value={chosenOutcome}
+                                    onChange={e => setChosenOutcome(e.target.value)}
+                                    className="border p-3 rounded-lg w-full"
+                                >
+                                    <option value="" disabled>Select</option>
+                                    <option value="Interested">Interested</option>
+                                    <option value="Callback Requested">Callback Requested</option>
+                                    <option value="Not Interested">Not Interested</option>
+                                    <option value="Sale">Sale Completed</option>
+                                </select>
+                            </div>
+
+                            {/* Only information: it never changes the Call Outcome */}
+                            <AiOutcome notes={notes} auto={liveLines.length > 0} />
+                        </div>
 
                         {chosenOutcome === "Callback Requested" && (
                             <>

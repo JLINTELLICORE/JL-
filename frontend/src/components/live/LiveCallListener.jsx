@@ -6,11 +6,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, Lightbulb, Mic, Square } from "lucide-react";
 import API from "../../api";
-import { addResult, customerWords, deepgramUrl, roleOf, swapRoles, transcriptText } from "./liveTranscript";
+import { addResult, applyRoles, customerWords, deepgramUrl, guessRole, splitSentences, swapRoles, transcriptText } from "./liveTranscript";
 
 // Groq's free plan has a small daily limit, so do not ask more often than this.
 const SECONDS_BETWEEN_SUGGESTIONS = 10;
 const HISTORY_FOR_AI = 5000; // characters
+
+// The AI checks who is speaking at most this often, with the latest sentences.
+const SECONDS_BETWEEN_ROLE_CHECKS = 15;
+const SENTENCES_FOR_ROLE_CHECK = 40;
 
 const now = () => Date.now();
 
@@ -42,7 +46,7 @@ function Bubble({ line, onSwap }) {
 
 // askAI(history, isOpening) returns { suggestedLine, customerIntent, coachingTip }
 // Without askAI only the transcript is shown (used by CallNoteTaker).
-export default function LiveCallListener({ askAI, onTranscript, onActive, onStatus, stopLabel = "Stop listening" }) {
+export default function LiveCallListener({ askAI, onTranscript, onActive, onStatus, stopLabel = "Stop listening", showTranscript = true }) {
     const [status, setStatusValue] = useState("idle"); // idle | starting | listening | stopping
     const [lines, setLines] = useState([]);
     const [interim, setInterim] = useState(null); // words being spoken now: { text, role }
@@ -54,7 +58,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
     const [aiError, setAiError] = useState("");
 
     // Live values for the microphone and socket callbacks.
-    const live = useRef({ lines: [], swapped: false, auto: true, session: null, mounted: false,
+    const live = useRef({ lines: [], auto: true, checking: false, checkedAt: 0, checkFails: 0, roleTimer: null, session: null, mounted: false,
         asking: false, askedAt: 0, askedWords: 0, timer: null });
     const boxRef = useRef(null);
 
@@ -105,6 +109,38 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
         else suggest();
     }
 
+    // The AI reads the conversation and corrects who is Rep and who is Customer during the call.
+    async function checkRoles() {
+        const s = live.current;
+        clearTimeout(s.roleTimer);
+        if (!showTranscript || !s.session || s.checking || s.checkFails >= 3) return; // hidden: CallNoteTaker checks once at the end
+
+        const sent = splitSentences(s.lines.filter((l) => l.closed)).slice(-SENTENCES_FOR_ROLE_CHECK);
+        if (sent.length < 2 || sent.every((l) => l.checked || l.fixed)) return;
+
+        const wait = s.checkedAt + SECONDS_BETWEEN_ROLE_CHECKS * 1000 - now();
+        if (wait > 0) {
+            s.roleTimer = setTimeout(checkRoles, wait);
+            return;
+        }
+
+        s.checking = true;
+        s.checkedAt = now();
+        try {
+            const { data } = await API.post("/ai/call-notes", { lines: sent.map(({ text, role }) => ({ text, role })) });
+            s.checkFails = 0;
+            if (s.mounted && s.session) {
+                changeLines(applyRoles(s.lines, sent, data.roles));
+                autoSuggest(); // a line may have become a customer line
+            }
+        } catch {
+            s.checkFails += 1; // the quick rules continue to give the names
+        } finally {
+            s.checking = false;
+            if (s.mounted) checkRoles();
+        }
+    }
+
     function closeSession(session) {
         clearTimeout(session.quietTimer);
         clearTimeout(session.closeTimer);
@@ -114,6 +150,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
         if (live.current.session === session) {
             live.current.session = null;
             clearTimeout(live.current.timer);
+            clearTimeout(live.current.roleTimer);
             if (live.current.mounted) {
                 setStatus("idle");
                 setInterim(null);
@@ -127,7 +164,11 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
         let data;
         try { data = JSON.parse(event.data); } catch { return; }
 
-        if (data.type === "UtteranceEnd") return autoSuggest();
+        if (data.type === "UtteranceEnd") {
+            live.current.lines = live.current.lines.map((l) => (l.closed ? l : { ...l, closed: true }));
+            checkRoles();
+            return autoSuggest();
+        }
         if (data.type !== "Results") return;
 
         const text = data.channel?.alternatives?.[0]?.transcript || "";
@@ -138,13 +179,16 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
         if (!data.is_final) {
             if (text) {
                 const speaker = data.channel.alternatives[0].words?.at(-1)?.speaker ?? live.current.lines.at(-1)?.speaker ?? 0;
-                setInterim({ text, role: roleOf(speaker, live.current.swapped) });
+                setInterim({ text, role: guessRole({ text, speaker }, live.current.lines) });
             }
             return;
         }
         setInterim(null);
-        if (text) changeLines(addResult(live.current.lines, data, live.current.swapped));
-        if (data.speech_final) autoSuggest();
+        if (text) changeLines(addResult(live.current.lines, data));
+        if (data.speech_final) {
+            autoSuggest();
+            checkRoles();
+        }
     }
 
     async function start() {
@@ -188,7 +232,6 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
                 session.quietTimer = setTimeout(() => setQuiet(true), 15000);
 
                 // A new connection counts voices from 0 again, so earlier lines must stay as they are.
-                live.current.swapped = false;
                 live.current.lines = live.current.lines.map((l) => ({ ...l, closed: true }));
                 setStatus("listening");
                 onActive?.();
@@ -225,6 +268,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
         return () => {
             s.mounted = false;
             clearTimeout(s.timer);
+            clearTimeout(s.roleTimer);
             if (s.session) {
                 s.session.stopping = true;
                 closeSession(s.session);
@@ -239,7 +283,6 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
     }, [lines, interim]);
 
     const swapAll = () => {
-        live.current.swapped = !live.current.swapped;
         changeLines(swapRoles(live.current.lines));
         autoSuggest();
     };
@@ -315,7 +358,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
                     </div>}
 
                     {/* TRANSCRIPT */}
-                    <div className="p-5">
+                    {showTranscript && <div className="p-5">
                         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                             <p className="text-sm font-semibold text-slate-900">Transcript</p>
                             {lines.length > 0 && (
@@ -330,7 +373,16 @@ export default function LiveCallListener({ askAI, onTranscript, onActive, onStat
                             {interim && <Bubble line={interim} />}
                             {!lines.length && !interim && <p className="text-sm text-slate-500">Words will appear here when someone speaks.</p>}
                         </div>
-                    </div>
+                    </div>}
+
+                    {!showTranscript && on && (
+                        <p className="flex items-center gap-3 border-t border-slate-200 p-5 text-sm text-slate-700">
+                            <span className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-red-600" />
+                            {lines.length || interim
+                                ? "The conversation is being heard. The call notes will come when you end the call."
+                                : "Waiting for someone to speak..."}
+                        </p>
+                    )}
                 </>
             )}
         </div>
