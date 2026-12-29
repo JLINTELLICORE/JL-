@@ -4550,7 +4550,7 @@ function CallPanel({
     const [reviewNotice, setReviewNotice] = useState("");
     // "assist" (AI Assist during the call) or "transcript" (listen and write notes)
     const [callMode, setCallMode] = useState("");
-    // AI suggestions for the Manager's AI History: "" | saving | saved | failed | skipped
+    // AI suggestions for the Manager's AI History: "" | saving | saved | failed
     const [recapStatus, setRecapStatus] = useState("");
     const [recapError, setRecapError] = useState("");
     // Live transcript of this call (from the laptop microphone)
@@ -4583,10 +4583,7 @@ function CallPanel({
     // AI Assist and Transcript: the AI suggestions are made by themselves after the call is saved.
     async function saveRecap() {
         const conversation = liveLines.length ? transcriptText(liveLines, 11000) : notes.trim().slice(0, 11000);
-        if (conversation.length < 20) {
-            setRecapStatus("skipped"); // nothing useful to analyse
-            return;
-        }
+        if (conversation.length < 20) return; // nothing useful to analyse
 
         setRecapStatus("saving");
         setRecapError("");
@@ -5235,12 +5232,6 @@ function CallPanel({
                             These notes are used by Intent Verification.
                         </p>
 
-                        {callMode && (
-                            <p className="-mt-3 mb-5 rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
-                                When you save, the AI suggestions are made automatically and stored in the Manager's AI History page.
-                            </p>
-                        )}
-
                         <button
                             type="submit"
                             className="brand-gradient text-white p-3 rounded-lg w-full"
@@ -5272,17 +5263,11 @@ function CallPanel({
                     </div>
                 )}
 
-                {step === "done" && recapStatus && (
-                    <div role="status" className={`mt-4 rounded-lg p-3 text-sm ${["failed", "skipped"].includes(recapStatus) ? "bg-amber-50 text-amber-800" : "bg-blue-50 text-blue-800"}`}>
-                        {recapStatus === "saving" && "Making the AI suggestions for the Manager..."}
-                        {recapStatus === "saved" && "AI suggestions are done and stored in the Manager's AI History page."}
-                        {recapStatus === "skipped" && "The call notes are too short, so there are no AI suggestions for this call."}
-                        {recapStatus === "failed" && (
-                            <>
-                                The call is saved, but the AI suggestions are not. {recapError}{" "}
-                                <button type="button" onClick={saveRecap} className="font-semibold underline">Try again</button>
-                            </>
-                        )}
+                {/* Shown only when the AI suggestions could not be made */}
+                {step === "done" && recapStatus === "failed" && (
+                    <div role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                        The call is saved, but the AI suggestions are not. {recapError}{" "}
+                        <button type="button" onClick={saveRecap} className="font-semibold underline">Try again</button>
                     </div>
                 )}
 
