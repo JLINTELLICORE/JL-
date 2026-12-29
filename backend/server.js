@@ -32,6 +32,7 @@ app.use("/api/users", require("./routes/users"));
 app.use("/api/upload-batches", require("./routes/uploadBatches"));
 app.use("/api/customer-upload", require("./routes/customerUpload"));
 app.use("/api/ai/speech-token", require("./routes/speech"));
+app.use("/api/ai/call-notes", require("./routes/callNotes"));
 // Kaggle dataset routes
 
 const PORT = process.env.PORT || 5000;

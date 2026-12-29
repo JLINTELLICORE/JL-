@@ -2,6 +2,7 @@ import LoginShowcase from "./components/LoginShowcase";
 import CustomerUploadCenter from "./components/upload/CustomerUploadCenter";
 import ProductAllocation from "./components/ProductAllocation";
 import LiveCallListener from "./components/live/LiveCallListener";
+import CallNoteTaker from "./components/live/CallNoteTaker";
 import { transcriptText } from "./components/live/liveTranscript";
 import API from "./api";
 import { loadFromDatabase, flushSync, refreshFromDatabase } from "./dataSync";
@@ -4525,26 +4526,26 @@ function CallPanel({
     const customerId = customer.id;
 
     // ask  = "Did the customer answer?"
-    // mode / live / form / transcript = a Yes call that is not saved yet
+    // mode / live / listen / form = a Yes call that is not saved yet
     // done = result message
     const [step, setStep] = useState("ask");
-    const [chosenOutcome, setChosenOutcome] = useState("Interested");
+    const [chosenOutcome, setChosenOutcome] = useState(""); // the rep must select it
     const [callbackDate, setCallbackDate] = useState("");
     const [customerMessage, setCustomerMessage] = useState("");
     const [notes, setNotes] = useState("");
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [reviewNotice, setReviewNotice] = useState("");
-    // "assist" (AI Assist during the call) or "transcript" (recap after the result)
+    // "assist" (AI Assist during the call) or "transcript" (listen and write notes)
     const [callMode, setCallMode] = useState("");
-    // Transcript recap has been generated and saved (needed before Finish)
-    const [transcriptSaved, setTranscriptSaved] = useState(false);
+    // AI suggestions for the Manager's AI History: "" | saving | saved | failed
+    const [recapStatus, setRecapStatus] = useState("");
+    const [recapError, setRecapError] = useState("");
     // Live transcript of this call (from the laptop microphone)
     const [liveLines, setLiveLines] = useState([]);
 
-    // A Yes call stays open until its result is saved (and, for Transcript,
-    // until the transcript is saved too). Closing is blocked meanwhile.
-    const callInProgress = ["mode", "live", "form", "transcript"].includes(step);
+    // A Yes call stays open until its result is saved. Closing is blocked meanwhile.
+    const callInProgress = ["mode", "live", "listen", "form"].includes(step);
 
     useEffect(() => {
         if (onLockChange) onLockChange(callInProgress);
@@ -4567,6 +4568,22 @@ function CallPanel({
             ) || null
             : null;
 
+    // Transcript option: the AI suggestions are made by themselves after the call is saved.
+    async function saveRecap() {
+        const conversation = liveLines.length ? transcriptText(liveLines, 11000) : notes.trim().slice(0, 11000);
+        if (conversation.length < 20) return; // nothing useful to analyse
+
+        setRecapStatus("saving");
+        setRecapError("");
+        try {
+            await createCallRecap(customer, user, conversation);
+            setRecapStatus("saved");
+        } catch (err) {
+            setRecapStatus("failed");
+            setRecapError(err.response?.data?.message || "The AI suggestions could not be made.");
+        }
+    }
+
     function saveCall(e, forcedOutcome) {
         if (e && e.preventDefault) e.preventDefault();
 
@@ -4576,6 +4593,11 @@ function CallPanel({
 
         setMessage("");
         setError("");
+
+        if (!outcome) {
+            setError("Please select the call outcome.");
+            return;
+        }
 
         if (
             outcome === "Callback Requested" &&
@@ -4972,8 +4994,8 @@ function CallPanel({
                 `${previous} This customer has now asked to reschedule more than 3 times, so a reassignment request was sent to the Manager. The customer has NOT been transferred automatically.`
             );
         }
-        // Transcript option: the transcript is saved after the call result.
-        setStep(outcome !== "No Answer" && callMode === "transcript" ? "transcript" : "done");
+        if (outcome !== "No Answer" && callMode === "transcript") saveRecap();
+        setStep("done");
     }
 
     return (
@@ -5074,7 +5096,7 @@ function CallPanel({
                         </p>
 
                         <p className="text-sm text-slate-500 mb-4">
-                            AI Assist: get live help while you talk to the customer. Transcript: paste the call transcript after you save the call result.
+                            AI Assist: get live help while you talk to the customer. Transcript: the app listens to the call and writes the notes when it ends.
                         </p>
 
                         <div className="grid grid-cols-2 gap-3">
@@ -5088,7 +5110,7 @@ function CallPanel({
 
                             <button
                                 type="button"
-                                onClick={() => { setCallMode("transcript"); setStep("form"); }}
+                                onClick={() => { setCallMode("transcript"); setStep("listen"); }}
                                 className="bg-blue-50 text-blue-700 border border-blue-200 p-3 rounded-lg font-medium"
                             >
                                 Transcript
@@ -5117,42 +5139,19 @@ function CallPanel({
                     </>
                 )}
 
-                {step === "transcript" && (
-                    <>
-                        <p className="font-semibold text-slate-900 mb-1">
-                            Save the call transcript
-                        </p>
-
-                        <p className="text-sm text-slate-500 mb-4">
-                            Paste the transcript of this call. AI Call Recap will summarise it and save it.
-                        </p>
-
-                        <AIAssistant2
-                            customers={[customer]}
-                            user={user}
-                            locked
-                            onSaved={() => setTranscriptSaved(true)}
-                        />
-
-                        {!transcriptSaved && (
-                            <p className="text-xs text-amber-600 mt-4">
-                                Click "Generate AI Suggestions" to save the transcript. You can finish after it is saved.
-                            </p>
-                        )}
-
-                        <button
-                            type="button"
-                            onClick={() => transcriptSaved && setStep("done")}
-                            disabled={!transcriptSaved}
-                            className={`w-full mt-3 border p-3 rounded-lg font-medium ${
-                                transcriptSaved
-                                    ? "border-slate-300 text-slate-700 hover:bg-slate-100"
-                                    : "border-slate-200 text-slate-400 cursor-not-allowed"
-                            }`}
-                        >
-                            Finish
-                        </button>
-                    </>
+                {step === "listen" && (
+                    <CallNoteTaker
+                        onDone={({ lines, notes: aiNotes, problem }) => {
+                            // Short notes first, then the full transcript. The rep can still edit it.
+                            setLiveLines(lines);
+                            if (lines.length) {
+                                const room = MAX_CALL_NOTES - aiNotes.length - 1;
+                                setNotes([aiNotes, transcriptText(lines, room)].filter(Boolean).join("\n"));
+                            }
+                            setError(problem);
+                            setStep("form");
+                        }}
+                    />
                 )}
 
                 {step === "form" && (
@@ -5162,10 +5161,12 @@ function CallPanel({
                         </label>
 
                         <select
+                            required
                             value={chosenOutcome}
                             onChange={e => setChosenOutcome(e.target.value)}
                             className="border p-3 rounded-lg w-full mb-5"
                         >
+                            <option value="" disabled>Select</option>
                             <option value="Interested">Interested</option>
                             <option value="Callback Requested">Callback Requested</option>
                             <option value="Not Interested">Not Interested</option>
@@ -5213,7 +5214,7 @@ function CallPanel({
                             onChange={e => setNotes(e.target.value)}
                             maxLength={MAX_CALL_NOTES}
                             placeholder="Enter the conversation summary or customer response..."
-                            className="border p-3 rounded-lg w-full min-h-28 mb-2"
+                            className="border p-3 rounded-lg w-full min-h-48 mb-2"
                         />
 
                         <p className="text-xs text-slate-400 mb-5">
@@ -5248,6 +5249,19 @@ function CallPanel({
                 {message && (
                     <div className="mt-4 bg-green-50 text-green-700 p-3 rounded-lg text-sm">
                         {message}
+                    </div>
+                )}
+
+                {step === "done" && recapStatus && (
+                    <div role="status" className={`mt-4 rounded-lg p-3 text-sm ${recapStatus === "failed" ? "bg-amber-50 text-amber-800" : "bg-blue-50 text-blue-800"}`}>
+                        {recapStatus === "saving" && "Making the AI suggestions for the Manager..."}
+                        {recapStatus === "saved" && "AI suggestions are saved in the Manager's AI History."}
+                        {recapStatus === "failed" && (
+                            <>
+                                The call is saved, but the AI suggestions are not. {recapError}{" "}
+                                <button type="button" onClick={saveRecap} className="font-semibold underline">Try again</button>
+                            </>
+                        )}
                     </div>
                 )}
 
@@ -6536,6 +6550,37 @@ return (
 // AI HISTORY (copied from first App.jsx)
 // ======================================
 
+// Asks the AI to analyse a finished call and saves the answer in AI History (Manager page).
+async function createCallRecap(customer, user, conversation) {
+    const response = await API.post("/ai/assistant", {
+        customer,
+        conversation: `
+Analyse the call notes below for a sales manager. Fill the fields like this:
+- "customerIntent": start with "Interested" or "Not Interested" (use "Unclear" only if there is no evidence), then " - " and a short summary of the call.
+- "suggestedLine": copy, word for word, the ONE sentence from the call notes that best shows this intent. Do not write a new sentence.
+- "coachingTip": start with "Positive", "Neutral" or "Negative" (how the call went), then " - " and feedback on how the sales representative handled it.
+
+Call notes:
+${conversation}
+`
+    });
+
+    const newRecord = {
+        id: Date.now(),
+        date: new Date().toISOString(),
+        customer: customer.name,
+        customerId: customer.id,
+        propensity: customer.propensity,
+        conversation,
+        answer: response.data.answer,
+        salesRepresentative: user?.name || "Sales Representative"
+    };
+
+    const oldHistory = JSON.parse(localStorage.getItem("crescendo_ai_history") || "[]");
+    localStorage.setItem("crescendo_ai_history", JSON.stringify([newRecord, ...oldHistory]));
+    return newRecord;
+}
+
 // Reads the AI reply saved with each history record
 function parseAnalysis(answer) {
     let data = {};
@@ -6618,6 +6663,11 @@ function AIHistoryPage() {
         };
 
         loadHistory();
+
+        // Also get the calls that reps saved on other computers after this page was loaded.
+        refreshFromDatabase(["crescendo_ai_history"])
+            .then(loadHistory)
+            .catch(error => console.error("Unable to refresh AI history:", error));
     }, []);
 
     const matchesSearch = (item) =>
@@ -6998,52 +7048,10 @@ function AIAssistant2({ customers, user, locked = false, onSaved }) {
         setAnswer("");
 
         try {
-            const response = await API.post(
-                "/ai/assistant",
-                {
-                    customer,
-                    conversation: `
-Analyse the call notes below for a sales manager. Fill the fields like this:
-- "customerIntent": start with "Interested" or "Not Interested" (use "Unclear" only if there is no evidence), then " - " and a short summary of the call.
-- "suggestedLine": copy, word for word, the ONE sentence from the call notes that best shows this intent. Do not write a new sentence.
-- "coachingTip": start with "Positive", "Neutral" or "Negative" (how the call went), then " - " and feedback on how the sales representative handled it.
-
-Call notes:
-${conversation}
-`
-                }
-            );
-
-          
-const generatedAnswer = response.data.answer;
-
-// Get the existing saved history
-const oldHistory = JSON.parse(
-    localStorage.getItem("crescendo_ai_history") || "[]"
-);
-
-// Create a new history record
-const newRecord = {
-    id: Date.now(),
-    date: new Date().toISOString(),
-    customer: customer.name,
-    customerId: customer.id,
-    propensity: customer.propensity,
-    conversation: conversation,
-    answer: generatedAnswer,
-    salesRepresentative: user?.name || "Sales Representative"
-};
-
-// Save the new record
-oldHistory.unshift(newRecord);
-
-localStorage.setItem(
-    "crescendo_ai_history",
-    JSON.stringify(oldHistory)
-);
+            const newRecord = await createCallRecap(customer, user, conversation);
 
 // Display generated result
-setAnswer(generatedAnswer);
+setAnswer(newRecord.answer);
 
 // Show successful save message
 setSavedMessage("Conversation saved successfully!");

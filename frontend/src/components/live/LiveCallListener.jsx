@@ -22,8 +22,9 @@ function micError(e) {
 }
 
 // askAI(history, isOpening) returns { suggestedLine, customerIntent, coachingTip }
-export default function LiveCallListener({ askAI, onTranscript, onActive }) {
-    const [status, setStatus] = useState("idle"); // idle | starting | listening | stopping
+// Without askAI only the transcript is shown (used by CallNoteTaker).
+export default function LiveCallListener({ askAI, onTranscript, onActive, onStatus, stopLabel = "Stop listening" }) {
+    const [status, setStatusValue] = useState("idle"); // idle | starting | listening | stopping
     const [lines, setLines] = useState([]);
     const [interim, setInterim] = useState("");
     const [quiet, setQuiet] = useState(false);
@@ -38,6 +39,11 @@ export default function LiveCallListener({ askAI, onTranscript, onActive }) {
         asking: false, askedAt: 0, askedWords: 0, timer: null });
     const boxRef = useRef(null);
 
+    function setStatus(next) {
+        setStatusValue(next);
+        onStatus?.(next);
+    }
+
     function changeLines(next) {
         live.current.lines = next;
         setLines(next);
@@ -46,7 +52,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive }) {
 
     async function suggest(isOpening = false) {
         const s = live.current;
-        if (s.asking) return;
+        if (!askAI || s.asking) return;
         clearTimeout(s.timer);
         s.asking = true;
         s.askedAt = now();
@@ -71,7 +77,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive }) {
     function autoSuggest() {
         const s = live.current;
         clearTimeout(s.timer);
-        if (!s.auto || !s.session || s.asking) return;
+        if (!askAI || !s.auto || !s.session || s.asking) return;
         if (s.lines[s.lines.length - 1]?.role !== "customer") return;
         if (customerWords(s.lines) - s.askedWords < 2) return; // only "hmm" or "ok"
 
@@ -202,6 +208,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive }) {
                 closeSession(s.session);
             }
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {
@@ -232,7 +239,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive }) {
                 {on || status === "stopping" ? (
                     <button type="button" onClick={stop} disabled={!on}
                         className="flex items-center gap-2 rounded-lg bg-red-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">
-                        <Square size={16} /> {on ? "Stop listening" : "Stopping..."}
+                        <Square size={16} /> {on ? stopLabel : "Stopping..."}
                     </button>
                 ) : (
                     <button type="button" onClick={start} disabled={status === "starting"}
@@ -258,7 +265,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive }) {
             {(on || lines.length > 0) && (
                 <>
                     {/* NEXT SENTENCE */}
-                    <div className="border-y border-blue-100 bg-blue-50 p-5">
+                    {askAI && <div className="border-y border-blue-100 bg-blue-50 p-5">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <p className="flex items-center gap-2 text-sm font-semibold text-blue-800">
                                 <Lightbulb size={16} /> Say this next
@@ -283,7 +290,7 @@ export default function LiveCallListener({ askAI, onTranscript, onActive }) {
                             className="mt-4 rounded-lg border border-blue-200 bg-white px-4 py-2 text-sm font-medium text-blue-700 disabled:opacity-50">
                             {thinking ? "Thinking..." : "Get next sentence now"}
                         </button>
-                    </div>
+                    </div>}
 
                     {/* TRANSCRIPT */}
                     <div className="p-5">
