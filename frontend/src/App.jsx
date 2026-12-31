@@ -1529,6 +1529,24 @@ function ReassignmentRow({ request, historyCount = 1, isOpen, onView, onApprove,
 }
 
 // Full-width details panel for the selected request (not inside the table).
+// Names with their propensity score, no counts (used in the callback approve window).
+function CallbackScoreList({ title, list, tone }) {
+    if (!list || !list.length) return null;
+    return (
+        <div>
+            <p className={`font-semibold ${tone === "red" ? "text-red-700" : "text-slate-900"}`}>{title}</p>
+            <ul className="mt-1 max-h-28 overflow-y-auto">
+                {list.map(c => (
+                    <li key={c.id} className="flex justify-between gap-3 pr-2">
+                        <span className="min-w-0 break-words">{c.name}</span>
+                        <span className="tabular-nums font-medium">{c.score}%</span>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}
+
 function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode }) {
     const [mode, setMode] = useState(initialMode || null); // null | "approve" | "reject"
     const [targetRep, setTargetRep] = useState("");
@@ -1666,9 +1684,9 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
                                         ) : (
                                             <p>{repLabel(targetRep)} has room, so the customer is added.</p>
                                         )}
-                                        {shown.added.length > 0 && <p><strong>Comes in:</strong> {shown.added.map(c => c.name).join(", ")}</p>}
-                                        {shown.released.length > 0 && <p><strong>Goes back to Not assigned:</strong> {shown.released.map(c => c.name).join(", ")}</p>}
-                                        {shown.notAdded.length > 0 && <p className="text-red-700"><strong>Cannot be added, score is not in the best {shown.limit}:</strong> {shown.notAdded.map(c => c.name).join(", ")}. Choose another representative.</p>}
+                                        <CallbackScoreList title={`Will be assigned to ${repLabel(targetRep)}`} list={shown.added} />
+                                        <CallbackScoreList title="Will go back to Not assigned" list={shown.released} />
+                                        <CallbackScoreList title={`Cannot be added, score is not in the best ${shown.limit}`} list={shown.notAdded} tone="red" />
                                     </div>
                                 )}
                                 <p className="text-xs text-slate-500">
