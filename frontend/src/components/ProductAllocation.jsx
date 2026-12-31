@@ -21,6 +21,7 @@ import {
     limitFor,
     productsOfRep
 } from "../dailyQuota";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { SALES_REPS } from "../allocationEngine";
 import { isCallbackOpen } from "../callbackEngine";
 
@@ -112,7 +113,7 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
     const [view, setView] = useState("assigned"); // "assigned" | "unassigned"
     const [search, setSearch] = useState("");
     const [product, setProduct] = useState("");
-    const [shown, setShown] = useState(PAGE);
+    const [page, setPage] = useState(0);
     const [selectedIds, setSelectedIds] = useState(() => new Set());
 
     const [open, setOpen] = useState(false);     // the "change representative" window
@@ -331,7 +332,13 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
         </button>
     );
 
-    const visible = unassigned.slice(0, shown);
+    const lastPage = Math.max(0, Math.ceil(unassigned.length / PAGE) - 1);
+    const currentPage = Math.min(page, lastPage);
+    const visible = unassigned.slice(currentPage * PAGE, (currentPage + 1) * PAGE);
+    const fromNo = currentPage * PAGE + 1;
+    const toNo = currentPage * PAGE + visible.length;
+    const pagerButton =
+        "border border-slate-300 rounded-lg p-2 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed";
     const allTicked = list => list.length > 0 && list.every(isTicked);
 
     const selectAll = (list, label) => (
@@ -356,14 +363,14 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                     <input
                         type="search"
                         value={search}
-                        onChange={e => { setSearch(e.target.value); setShown(PAGE); }}
+                        onChange={e => { setSearch(e.target.value); setPage(0); }}
                         placeholder="Search customer"
                         aria-label="Search customer by name or ID"
                         className="border border-slate-300 bg-white rounded-lg px-3 py-2 flex-1 min-w-40"
                     />
                     <select
                         value={product}
-                        onChange={e => { setProduct(e.target.value); setShown(PAGE); }}
+                        onChange={e => { setProduct(e.target.value); setPage(0); }}
                         aria-label="Filter by product"
                         className="border border-slate-300 bg-white rounded-lg px-3 py-2 flex-1 min-w-40"
                     >
@@ -434,7 +441,7 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                 <section className="bg-white rounded-2xl p-4 card-shadow">
                     <div className="flex items-center justify-between gap-2 mb-4">
                         <h3 className="font-bold text-slate-900">
-                            Showing {visible.length} of {plural(unassigned.length)}, highest score first
+                            Showing {fromNo}–{toNo} of {plural(unassigned.length)}, highest score first
                         </h3>
                         {visible.length > 0 && selectAll(visible, "customers shown")}
                     </div>
@@ -455,14 +462,30 @@ export default function ProductAllocation({ customers, limits, onRefresh }) {
                             />
                         ))}
                     </div>
-                    {unassigned.length > shown && (
-                        <button
-                            type="button"
-                            onClick={() => setShown(n => n + PAGE)}
-                            className="mt-4 border px-4 py-2 rounded-lg text-sm"
-                        >
-                            Show more
-                        </button>
+                    {unassigned.length > PAGE && (
+                        <div className="mt-4 flex items-center justify-end gap-3">
+                            <button
+                                type="button"
+                                aria-label="Previous customers"
+                                disabled={currentPage === 0}
+                                onClick={() => setPage(currentPage - 1)}
+                                className={pagerButton}
+                            >
+                                <ChevronLeft size={18} />
+                            </button>
+                            <span className="text-sm text-slate-600 tabular-nums whitespace-nowrap">
+                                {fromNo}–{toNo} of {unassigned.length}
+                            </span>
+                            <button
+                                type="button"
+                                aria-label="Next customers"
+                                disabled={currentPage >= lastPage}
+                                onClick={() => setPage(currentPage + 1)}
+                                className={pagerButton}
+                            >
+                                <ChevronRight size={18} />
+                            </button>
+                        </div>
                     )}
                 </section>
             )}
