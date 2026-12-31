@@ -25,6 +25,7 @@ app.use("/api/ai-history", require("./routes/aiHistory"));
 app.use("/api/allocations", require("./routes/allocations"));
 app.use("/api/allocation-manager", require("./routes/allocationManager"));
 app.use("/api/daily-limit", require("./routes/dailyLimit"));
+app.use("/api/bank-results", require("./routes/bankResults"));
 app.use("/api/leave-requests", require("./routes/leaveRequests"));
 app.use("/api/notifications", require("./routes/notifications"));
 app.use("/api/activity-logs", require("./routes/activityLogs"));

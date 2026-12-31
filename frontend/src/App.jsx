@@ -5,6 +5,7 @@ import LiveCallListener from "./components/live/LiveCallListener";
 import CallNoteTaker from "./components/live/CallNoteTaker";
 import AiOutcome from "./components/live/AiOutcome";
 import SyncStatus from "./components/SyncStatus";
+import BankCallResults from "./components/BankCallResults";
 import { transcriptText } from "./components/live/liveTranscript";
 import API from "./api";
 import { loadFromDatabase, flushSync, refreshFromDatabase } from "./dataSync";
@@ -8374,6 +8375,9 @@ function InsightsPanel({ customers }) {
                 </div>
 
             </div>
+
+            {/* CALL RESULTS FROM THE CUSTOMER FILE (sample data) */}
+            <BankCallResults />
 
             {/* CONVERSION OVERVIEW */}
             <div className="bg-white p-6 rounded-2xl card-shadow">

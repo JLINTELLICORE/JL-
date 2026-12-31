@@ -1,6 +1,6 @@
 // Copies the best customers of the team head's latest call list into the CRM.
 // Her tables must be in the "propensity" schema first (load_into_app.sql).
-// Run from the backend folder:  node scripts/importPropensity.js 500
+// Run from the backend folder:  node scripts/importPropensity.js 1500
 //
 // It takes the customers in her order (call_rank) and leaves out the ones that are already
 // finished in her file ("Went Ahead" and "Not Interested"). It is safe to run again: customers
@@ -71,8 +71,13 @@ async function main() {
         ORDER BY call_rank
         LIMIT ${LIMIT}`);
 
-    let added = 0;
-    let updated = 0;
+    const saved = await prisma.customer.findMany({
+        where: { id: { in: rows.map((r) => r.customer_id) } },
+        select: { id: true, details: true }
+    });
+    const savedById = new Map(saved.map((c) => [c.id, c]));
+    const toAdd = [];
+    const toUpdate = [];
     const leftOut = [];
 
     for (const r of rows) {
@@ -84,32 +89,33 @@ async function main() {
         }
 
         const doc = buildCustomerDoc(fields, r.customer_id);
-        const old = await prisma.customer.findUnique({
-            where: { id: r.customer_id },
-            select: { id: true, details: true }
-        });
+        const old = savedById.get(r.customer_id);
 
         if (!old) {
-            await prisma.customer.create({
-                data: { id: r.customer_id, ...toColumns(doc, r.customer_id), details: doc },
-                select: { id: true }
-            });
-            added++;
+            toAdd.push({ id: r.customer_id, ...toColumns(doc, r.customer_id), details: doc });
         } else {
             // Keep the owner, status and call data; refresh only what the model sends.
             const { status, assignedTo, callbacks, lead_status, preferred_time, preferredTime, ...fresh } = doc;
             const merged = { ...(old.details || {}), ...fresh };
             const { status: keep, externalId, ...columns } = toColumns(merged, r.customer_id);
-            await prisma.customer.update({
+            toUpdate.push({
                 where: { id: r.customer_id },
                 data: { ...columns, details: merged },
                 select: { id: true }
             });
-            updated++;
         }
     }
 
-    console.log(`Done. Added ${added}, updated ${updated}, left out ${leftOut.length}.`);
+    // Save in small groups, so that a big list does not take many minutes.
+    for (let i = 0; i < toAdd.length; i += 100) {
+        await prisma.customer.createMany({ data: toAdd.slice(i, i + 100) });
+        console.log(`Added ${Math.min(i + 100, toAdd.length)} of ${toAdd.length}`);
+    }
+    for (let i = 0; i < toUpdate.length; i += 5) {
+        await Promise.all(toUpdate.slice(i, i + 5).map((change) => prisma.customer.update(change)));
+    }
+
+    console.log(`Done. Added ${toAdd.length}, updated ${toUpdate.length}, left out ${leftOut.length}.`);
     if (leftOut.length) console.log("Left out (not enough details):", leftOut.join(", "));
 }
 
