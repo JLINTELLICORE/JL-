@@ -316,7 +316,7 @@ async function setThreshold(repo, { threshold, actorId, reason }) {
 // ---------------------------------------------------------------------------
 // Manager-approved callback reassignment (the ONLY way a callback owner changes)
 // ---------------------------------------------------------------------------
-async function reassignCallback(repo, { customerId, toRepId, requestId, reason, actorId, now = new Date() }) {
+async function reassignCallback(repo, { customerId, toRepId, requestId, reason, actorId, now = new Date(), preview = false }) {
     const why = cleanReason(reason);
     if (!customerId || !toRepId) throw new AllocationError(400, "MISSING_FIELDS", "customerId and toRepId are required.");
     if (!requestId) throw new AllocationError(400, "REQUEST_REQUIRED", "A callback reassignment request is required.");
@@ -341,18 +341,43 @@ async function reassignCallback(repo, { customerId, toRepId, requestId, reason, 
         if (ctx.onLeave.has(toRepId)) throw new AllocationError(409, "REP_ON_LEAVE", "That representative is on approved leave today.");
         if ((c.assignedTo || null) === toRepId) throw new AllocationError(400, "SAME_REP", "Choose a different sales representative.");
         assertHandlesProduct(ctx, [c], toRepId);
+        let ranking = null;
+        let limit = null;
         if (!isFinished(c)) {
-    const limit = repCapacity({ reps: ctx.reps, availableReps: ctx.availableReps, threshold: ctx.setting.threshold });
-    const current = activeLoad(ctx.customers, toRepId);
-    if (current + 1 > limit) {
-        const repName = ctx.repUsers.find((r) => r.id === toRepId)?.name || toRepId;
-        throw new AllocationError(
-            409, "DAILY_LIMIT_REACHED",
-            `${repName} already has ${current} customer(s) to call today. The daily limit is ${limit}, so this callback cannot be reassigned. Choose another representative.`,
-            { limit, current, incoming: 1, repId: toRepId }
-        );
-    }
-}
+            // Same rule as the manager's "Change representative": when the rep already has
+            // their full list, the callback customer and the rep's customers are ranked by
+            // propensity score and only the best ones stay. Callback customers never leave.
+            limit = repCapacity({ reps: ctx.reps, availableReps: ctx.availableReps, threshold: ctx.setting.threshold });
+            ranking = rankForLimit({ customers: ctx.customers, ids: [c.id], target: toRepId, limit });
+            if (!preview && ranking && ranking.notAdded.some((x) => x.id === c.id)) {
+                const repName = ctx.repUsers.find((r) => r.id === toRepId)?.name || toRepId;
+                throw new AllocationError(
+                    409, "SCORE_TOO_LOW",
+                    `${repName} already has ${limit} customers with higher propensity scores, so this customer cannot be added. Choose another representative.`,
+                    { limit, score: Number(c.score) || 0 }
+                );
+            }
+            const released = ranking?.released || [];
+            if (released.length && !preview) {
+                const text = `Outside the best ${limit} by propensity after a callback reassignment, moved to Not assigned`;
+                await tx.moveCustomers(
+                    released.map((x) => ({ customerId: x.id, from: toRepId, to: null, reason: text })),
+                    { override: "callback", actorId, trigger: "manager-callback-ranked", isManual: true, details: { requestId: String(requestId) } }
+                );
+                // Unlock them, otherwise the automatic allocation could never assign them again.
+                const locked = released.filter((x) => x.isLocked).map((x) => x.id);
+                if (locked.length) await tx.setLock(locked, false, { actorId, reason: text, now });
+            }
+        }
+        if (preview) {
+            // Same answer as the "Change representative" window. Nothing is changed.
+            return {
+                preview: true, limit, compared: ranking?.compared ?? null,
+                added: [brief(c)],
+                released: (ranking?.released || []).map(brief),
+                notAdded: (ranking?.notAdded || []).map(brief)
+            };
+        }
         await tx.moveCustomers(
             [{ customerId: c.id, from: c.assignedTo || null, to: toRepId, reason: why }],
             { override: "callback", actorId, trigger: "manager-callback-reassignment", isManual: true, details: { requestId: String(requestId) } }

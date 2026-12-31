@@ -1533,6 +1533,7 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
     const [mode, setMode] = useState(initialMode || null); // null | "approve" | "reject"
     const [targetRep, setTargetRep] = useState("");
     const [rejectReason, setRejectReason] = useState("");
+    const [check, setCheck] = useState({ key: "", data: null, error: "" });
     const [error, setError] = useState("");
 
     const customer =
@@ -1550,6 +1551,26 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
             setTargetRep(eligible[0].id);
         }
     }, []);
+
+    // Preview for the chosen rep: the same answer as the "Change representative" window.
+    const checkKey = mode === "approve" && targetRep ? String(targetRep) : "";
+    useEffect(() => {
+        if (!checkKey) return undefined;
+        let alive = true;
+        API.post("/allocation-manager/callback-reassign-preview", {
+            customerId: request.customerId,
+            toRepId: checkKey,
+            requestId: request.id
+        })
+            .then(res => { if (alive) setCheck({ key: checkKey, data: res.data, error: "" }); })
+            .catch(e => {
+                if (alive) setCheck({ key: checkKey, data: null, error: e?.response?.data?.message || "Could not compare the propensity scores. Try again." });
+            });
+        return () => { alive = false; };
+    }, [checkKey]);
+    const checking = Boolean(checkKey) && check.key !== checkKey;
+    const shown = check.key === checkKey ? check.data : null;
+    const blocked = Boolean(shown?.notAdded?.length);
 
   async function confirmApprove() {
     const result = await approveCallbackReassignment(request.id, targetRep, manager);
@@ -1634,6 +1655,22 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
                                     ))}
                                 </select>
 
+                                {checking && <p className="text-sm text-slate-500">Comparing propensity scores...</p>}
+                                {check.key === checkKey && check.error && (
+                                    <p className="text-sm text-red-700 bg-red-50 rounded-lg p-3">{check.error}</p>
+                                )}
+                                {shown && (
+                                    <div className="border border-blue-200 bg-blue-50 rounded-xl p-4 text-sm text-slate-700 space-y-2">
+                                        {shown.compared ? (
+                                            <p>{repLabel(targetRep)} can have only {shown.limit} customers. {shown.compared} customers were compared by propensity score and the best {shown.limit} are kept.</p>
+                                        ) : (
+                                            <p>{repLabel(targetRep)} has room, so the customer is added.</p>
+                                        )}
+                                        {shown.added.length > 0 && <p><strong>Comes in:</strong> {shown.added.map(c => c.name).join(", ")}</p>}
+                                        {shown.released.length > 0 && <p><strong>Goes back to Not assigned:</strong> {shown.released.map(c => c.name).join(", ")}</p>}
+                                        {shown.notAdded.length > 0 && <p className="text-red-700"><strong>Cannot be added, score is not in the best {shown.limit}:</strong> {shown.notAdded.map(c => c.name).join(", ")}. Choose another representative.</p>}
+                                    </div>
+                                )}
                                 <p className="text-xs text-slate-500">
                                     Pending callbacks move to the new
                                     representative. All call history and callback
@@ -1647,7 +1684,8 @@ function ReassignmentDetails({ request, manager, onChanged, onClose, initialMode
                                 <button
                                     type="button"
                                     onClick={confirmApprove}
-                                    className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-semibold"
+                                    disabled={checking || blocked || check.key !== checkKey || Boolean(check.error)}
+                                    className="bg-green-600 hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-sm font-semibold"
                                 >
                                     Confirm Approval
                                 </button>
